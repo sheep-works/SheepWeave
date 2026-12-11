@@ -38,6 +38,7 @@ export const useShWvStore = defineStore('shwv', {
         projectInfo: null as ProjectInfo | null,
         phrases: [] as { input: string, phrase: string }[],
         concordanceData: null as { query: string, mode: string, tbMatches: any[], tmMatches: any[], currentDocumentMatches: any[] } | null,
+        concordanceFiles: [] as { name: string, type: 'TM' | 'TB', count: number }[],
         crtPos: 1,
         maxPos: 1,
         llmUnits: [] as any[],
@@ -71,11 +72,17 @@ export const useShWvStore = defineStore('shwv', {
         setConcordanceData(data: { query: string, mode: string, tbMatches: any[], tmMatches: any[], currentDocumentMatches: any[] }) {
             this.concordanceData = data;
         },
-        loadData(data: { meta: ShWvMeta; units: ShWvUnit[]; phrases?: { input: string, phrase: string }[]; projectInfo?: ProjectInfo }) {
+        setConcordanceFiles(files: { name: string, type: 'TM' | 'TB', count: number }[]) {
+            this.concordanceFiles = files || [];
+        },
+        loadData(data: { meta: ShWvMeta; units: ShWvUnit[]; phrases?: { input: string, phrase: string }[]; projectInfo?: ProjectInfo; concordanceFiles?: { name: string, type: 'TM' | 'TB', count: number }[] }) {
             this.meta = data.meta;
             this.units = data.units || [];
             this.phrases = data.phrases || [];
             this.projectInfo = data.projectInfo || null;
+            if (data.concordanceFiles !== undefined) {
+                this.concordanceFiles = data.concordanceFiles || [];
+            }
             this.maxPos = this.units.length;
             if (this.crtPos === 0 || this.crtPos > this.units.length) {
                 this.crtPos = this.units.length > 0 ? this.units[0].idx : 1;
@@ -97,6 +104,7 @@ export const useShWvStore = defineStore('shwv', {
         clearData() {
             this.meta = null;
             this.units = [];
+            this.concordanceFiles = [];
         },
         moveCursor(newPos: number, textInOldPos: string, status?: number) {
             const oldUnit = this.units.find(u => u.idx === this.crtPos) || this.units[this.crtPos - 1];

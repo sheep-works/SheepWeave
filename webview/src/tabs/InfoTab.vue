@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, computed } from 'vue'
 import { Message } from '@arco-design/web-vue';
 import { useShWvStore } from '../store/shwv';
 import { useI18nStore } from '../store/i18n';
@@ -16,6 +16,22 @@ const testVer = ref(import.meta.env.VITE_TEST_VER || "")
 
 const activeTab = ref('info');
 const backups = ref<any[]>([]);
+
+const concordanceTmCount = computed(() => {
+    return (shwvStore.concordanceFiles || [])
+        .filter(f => f.type === 'TM')
+        .reduce((sum, f) => sum + (f.count || 0), 0);
+});
+
+const concordanceTbCount = computed(() => {
+    return (shwvStore.concordanceFiles || [])
+        .filter(f => f.type === 'TB')
+        .reduce((sum, f) => sum + (f.count || 0), 0);
+});
+
+const concordanceSummaryText = computed(() => {
+    return `TM: ${concordanceTmCount.value} / TB: ${concordanceTbCount.value}`;
+});
 
 function formatBackupDisplayName(name: string): { dateStr: string, tag?: string } {
     const match = name.match(/^Backup_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(.*))?$/);
@@ -169,6 +185,30 @@ function calculateStats() {
                                     {{ f }}
                                 </a-list-item>
                             </a-list>
+                        </a-card>
+
+                        <a-card :title="i18nStore.getText('infoTab', 'concordanceFilesCard') || 'Concordance Target Files'" :bordered="false" style="margin-top: 1rem;">
+                            <template #extra>
+                                <a-tag v-if="shwvStore.concordanceFiles?.length" color="arcoblue" size="small">
+                                    {{ concordanceSummaryText }}
+                                </a-tag>
+                            </template>
+                            <a-list size="small" v-if="shwvStore.concordanceFiles?.length">
+                                <a-list-item v-for="cf in shwvStore.concordanceFiles" :key="cf.type + ':' + cf.name">
+                                    <a-space>
+                                        <a-tag :color="cf.type === 'TM' ? 'cyan' : 'gold'" size="small">
+                                            {{ cf.type }}
+                                        </a-tag>
+                                        <span class="file-name">{{ cf.name }}</span>
+                                    </a-space>
+                                    <template #actions>
+                                        <span class="file-range">{{ cf.count }} items</span>
+                                    </template>
+                                </a-list-item>
+                            </a-list>
+                            <div v-else style="padding: 12px 8px; color: var(--color-text-3); font-size: 13px;">
+                                {{ i18nStore.getText('infoTab', 'noConcordanceFiles') }}
+                            </div>
                         </a-card>
                     </div>
                     <div v-else class="empty-state">

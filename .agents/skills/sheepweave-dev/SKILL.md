@@ -22,6 +22,7 @@ SheepWeave の詳細な仕様は、すべて `descriptions/` 配下に集約さ�
 - **[descriptions/DATA_STRUCTURE.md](../../descriptions/DATA_STRUCTURE.md)**: `project.json` (Ver 1.1〜1.4) スキーマ、`Working/` ディレクトリ遷移。
 - **[descriptions/EDITOR_DESIGN.md](../../descriptions/EDITOR_DESIGN.md)**: 行数ガード (`editorGuard.ts`)、CodeMirror 2ペインの3重防壁セーフティロック。
 - **[descriptions/PLUGIN_ECOSYSTEM.md](../../descriptions/PLUGIN_ECOSYSTEM.md)**: `SheepWeaveMedia`（mpv連携）、`@md[[...]]` メディア記法、公開 `SheepWeavePublicApi`。
+- **[descriptions/SUFFOLK_UPDATE.md](../../descriptions/SUFFOLK_UPDATE.md)**: Suffolk (Rust/WASM) のビルド・同期・アップデート標準手順書。
 
 ---
 
@@ -63,6 +64,24 @@ SheepWeave の詳細な仕様は、すべて `descriptions/` 配下に集約さ�
 2. **App.vue へのマウント**: `webview/src/App.vue` でインポートし、`activeTab` の条件付きレンダリングとヘッダーメニューに追加。
 3. **ショートカットの割り当て**: 必要に応じて `package.json` の `sheepWeave.switchTab` キーバインド（`alt+1` 〜 `alt+8`）を確認・更新。
 4. **仕様書更新**: `descriptions/STRUCTURE.md` の Webview タブ一覧に追記。
+
+### D. Suffolk (WASM) の更新手順 (Submodule Update & Rebuild)
+Suffolk（セグメンテーションルールや対応フォーマット）の更新を SheepWeave に取り込む手順です。詳細は [descriptions/SUFFOLK_UPDATE.md](../../descriptions/SUFFOLK_UPDATE.md) を参照。
+1. **Suffolk 側で WASM ビルド**:
+   ```powershell
+   Push-Location "..\Suffolk"; powershell -ExecutionPolicy Bypass -File .\build-wasm.ps1; Pop-Location
+   ```
+2. **SheepWeave 側のサブモジュール更新 & WASM 同期**:
+   ```powershell
+   git submodule update --remote modules/Suffolk
+   Copy-Item -Path "..\Suffolk\pkg\node\*" -Destination "modules\Suffolk\pkg\node\" -Recurse -Force
+   Copy-Item -Path "..\Suffolk\pkg\node\*" -Destination "node_modules\suffolk-wasm\" -Recurse -Force
+   npm run compile
+   ```
+3. **動作確認 (Node.js スモークテスト)**:
+   ```powershell
+   node -e "const wasm = require('./modules/Suffolk/pkg/node/suffolk_wasm.js'); console.log(wasm.suffolk_vscode_segment_text('本当ですか！？それはすごいですね？！信じられない！！'));"
+   ```
 
 ---
 

@@ -374,7 +374,8 @@ export class CoreHandler {
                             meta: globalShWvData.meta,
                             units: globalShWvData.body.units,
                             phrases: globalDirector.phrases,
-                            projectInfo: globalShWvData.projectInfo
+                            projectInfo: globalShWvData.projectInfo,
+                            concordanceFiles: globalDirector.concordanceFiles
                         }
                     });
                     vscode.window.showInformationMessage(`データが正常に読み込まれました (${globalShWvData.body.units.length} 項目)`);
@@ -457,7 +458,8 @@ export class CoreHandler {
                             meta: globalShWvData.meta,
                             units: globalShWvData.body.units,
                             phrases: globalDirector.phrases,
-                            projectInfo: globalShWvData.projectInfo
+                            projectInfo: globalShWvData.projectInfo,
+                            concordanceFiles: globalDirector.concordanceFiles
                         }
                     });
 
@@ -491,7 +493,8 @@ export class CoreHandler {
                                 meta: updatedData.meta, 
                                 units: updatedData.body.units, 
                                 phrases: globalDirector.phrases,
-                                projectInfo: updatedData.projectInfo
+                                projectInfo: updatedData.projectInfo,
+                                concordanceFiles: globalDirector.concordanceFiles
                             } 
                         });
                     }
@@ -523,7 +526,7 @@ export class CoreHandler {
                     globalDirector.initializeFromState();
                     globalDirector.loadRefData(rootPath); // Refresh TM/TB
                     globalShWvData.save(rootPath);
-                    panel.webview.postMessage({ type: 'SHWV_DATA_LOADED', data: { meta: globalShWvData.meta, units: globalShWvData.body.units, phrases: globalDirector.phrases, projectInfo: globalShWvData.projectInfo } });
+                    panel.webview.postMessage({ type: 'SHWV_DATA_LOADED', data: { meta: globalShWvData.meta, units: globalShWvData.body.units, phrases: globalDirector.phrases, projectInfo: globalShWvData.projectInfo, concordanceFiles: globalDirector.concordanceFiles } });
 
                     // Check if new/unregistered files exist in Working/02_SOURCE and inform the user
                     let extraHint = '';
@@ -548,6 +551,61 @@ export class CoreHandler {
                     } else {
                         vscode.window.showInformationMessage('Re-analysis completed and data updated');
                     }
+                } finally {
+                    panel.webview.postMessage({ type: 'SET_LOADING', data: false });
+                }
+                break;
+            case 'rebuild-concordance':
+                panel.webview.postMessage({ type: 'SET_LOADING', data: true });
+                try {
+                    await syncRefDir(rootPath);
+
+                    const refDir = path.join(rootPath, 'Working', '01_REF');
+                    const tmDir = path.join(refDir, 'TM');
+                    const tbDir = path.join(refDir, 'TB');
+                    ensureDir(tmDir);
+                    ensureDir(tbDir);
+
+                    const countFiles = (dir: string) => {
+                        if (!fs.existsSync(dir)) return 0;
+                        return fs.readdirSync(dir).filter(f => {
+                            try { return fs.statSync(path.join(dir, f)).isFile(); } catch { return false; }
+                        }).length;
+                    };
+                    const tmFilesCount = countFiles(tmDir);
+                    const tbFilesCount = countFiles(tbDir);
+                    const rootRefJsonCount = fs.existsSync(refDir)
+                        ? fs.readdirSync(refDir).filter(f => f.endsWith('.json') && f.toLowerCase() !== 'phrase.json').length
+                        : 0;
+
+                    const totalRefFiles = tmFilesCount + tbFilesCount + rootRefJsonCount;
+
+                    await globalDirector.loadRefData(rootPath);
+                    const tmCount = globalDirector.tmData?.length || 0;
+                    const tbCount = globalDirector.tbData?.length || 0;
+
+                    panel.webview.postMessage({
+                        type: 'CONCORDANCE_FILES_UPDATED',
+                        data: { concordanceFiles: globalDirector.concordanceFiles }
+                    });
+
+                    if (totalRefFiles === 0 && tmCount === 0 && tbCount === 0) {
+                        const openRefAction = '01_REF フォルダを開く';
+                        vscode.window.showWarningMessage(
+                            'Working/01_REF (TM/TB) に参考ファイルが見つかりません。TMXやXLIFF等のファイルを配置してから再度実行してください。',
+                            openRefAction
+                        ).then(selection => {
+                            if (selection === openRefAction) {
+                                vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(refDir));
+                            }
+                        });
+                    } else {
+                        vscode.window.showInformationMessage(
+                            `コンコーダンスの検索インデックスを更新しました（TM: ${tmCount} 件, TB: ${tbCount} 件）`
+                        );
+                    }
+                } catch (e: any) {
+                    vscode.window.showErrorMessage(`コンコーダンスの再構築に失敗しました: ${e.message || e}`);
                 } finally {
                     panel.webview.postMessage({ type: 'SET_LOADING', data: false });
                 }
@@ -709,7 +767,13 @@ export class CoreHandler {
                 if (globalShWvData.meta && globalShWvData.body.units.length > 0) {
                     panel.webview.postMessage({
                         type: 'SHWV_DATA_LOADED',
-                        data: { meta: globalShWvData.meta, units: globalShWvData.body.units, phrases: globalDirector.phrases, projectInfo: globalShWvData.projectInfo }
+                        data: {
+                            meta: globalShWvData.meta,
+                            units: globalShWvData.body.units,
+                            phrases: globalDirector.phrases,
+                            projectInfo: globalShWvData.projectInfo,
+                            concordanceFiles: globalDirector.concordanceFiles
+                        }
                     });
                 }
 
