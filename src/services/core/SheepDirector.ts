@@ -25,6 +25,7 @@ export class SheepDirector {
     public concordance: ShuttleSearch;
     public tmData: any[] = [];
     public tbData: { src: string, tgt: string, file: string }[] = [];
+    public concordanceFiles: { name: string, type: 'TM' | 'TB', count: number }[] = [];
 
     constructor() {
         this.state = new ShWvData();
@@ -205,6 +206,7 @@ export class SheepDirector {
     public async loadRefData(rootPath: string) {
         this.tmData = [];
         this.tbData = [];
+        this.concordanceFiles = [];
         this.concordance.clear();
 
         // Provide DOMParser shim
@@ -236,6 +238,12 @@ export class SheepDirector {
                         const tmEntry = { id: i, src: u.src, tgt: u.tgt || "", file: info?.name || 'TM' };
                         this.tmData.push(tmEntry);
                     });
+                    if (parsedTm.meta?.files) {
+                        for (const f of parsedTm.meta.files) {
+                            const count = (f.end !== undefined && f.start !== undefined) ? (f.end - f.start + 1) : 0;
+                            this.concordanceFiles.push({ name: f.name, type: 'TM', count });
+                        }
+                    }
                 }
             }
         }
@@ -261,6 +269,12 @@ export class SheepDirector {
                         const info = parsedTb.meta.files.find((f: any) => i >= f.start && i <= f.end);
                         this.tbData.push({ src: u.src, tgt: u.tgt || "", file: info?.name || 'TB' });
                     });
+                    if (parsedTb.meta?.files) {
+                        for (const f of parsedTb.meta.files) {
+                            const count = (f.end !== undefined && f.start !== undefined) ? (f.end - f.start + 1) : 0;
+                            this.concordanceFiles.push({ name: f.name, type: 'TB', count });
+                        }
+                    }
                 }
             }
         }
@@ -277,20 +291,30 @@ export class SheepDirector {
                     const content = fs.readFileSync(p, 'utf-8');
                     const parsed = JSON.parse(content);
                     if (parsed?.define?.name === 'SHWV_DATA') {
+                        let unitCount = 0;
                         if (parsed.body?.units) {
                             this.concordance.indexUnits(parsed.body.units);
                             parsed.body.units.forEach((u: any, i: number) => {
                                 if (u.tgt) {
                                     this.tmData.push({ id: i, src: u.src, tgt: u.tgt, file: file });
+                                    unitCount++;
                                 }
                             });
+                            if (unitCount > 0) {
+                                this.concordanceFiles.push({ name: file, type: 'TM', count: unitCount });
+                            }
                         }
+                        let termCount = 0;
                         if (parsed.body?.terms) {
                             parsed.body.terms.forEach((t: any) => {
                                 if (t.src && t.tgt) {
                                     this.tbData.push({ src: t.src, tgt: t.tgt, file: file });
+                                    termCount++;
                                 }
                             });
+                            if (termCount > 0) {
+                                this.concordanceFiles.push({ name: file, type: 'TB', count: termCount });
+                            }
                         }
                     }
                 } catch (e) {
@@ -308,8 +332,10 @@ export class SheepDirector {
                 timestamp: new Date().toISOString(),
                 stats: {
                     tmTotal: this.tmData.length,
-                    tbTotal: this.tbData.length
+                    tbTotal: this.tbData.length,
+                    filesTotal: this.concordanceFiles.length
                 },
+                files: this.concordanceFiles,
                 tm: this.tmData,
                 tb: this.tbData
             };

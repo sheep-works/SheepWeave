@@ -18,6 +18,7 @@ import { storeToRefs } from 'pinia';
 const i18nStore = useI18nStore();
 const { locale } = storeToRefs(i18nStore);
 const activeTab = ref('flow');
+const searchSubMode = ref<'concordance' | 'filter'>('concordance');
 const shwvStore = useShWvStore();
 const loading = ref(false);
 
@@ -108,6 +109,8 @@ onMounted(() => {
                 e.preventDefault();
                 // Ctrl+Shift+K を Target 検索とする
                 const mode = e.shiftKey ? 'target' : 'source';
+                activeTab.value = 'search';
+                searchSubMode.value = 'concordance';
                 handleCommand('manual-concordance', { query: selectedText, mode });
             }
         }
@@ -170,6 +173,12 @@ onMounted(() => {
             case 'CONCORDANCE_SEARCH_RES':
                 shwvStore.setConcordanceData(message.data);
                 activeTab.value = 'search';
+                searchSubMode.value = 'concordance';
+                break;
+            case 'CONCORDANCE_FILES_UPDATED':
+                if (message.data?.concordanceFiles) {
+                    shwvStore.setConcordanceFiles(message.data.concordanceFiles);
+                }
                 break;
             case 'LOAD_LLM_CHUNK':
                 if (message.data) {
@@ -235,9 +244,9 @@ onMounted(() => {
 </script>
 
 <template>
-    <a-spin :loading="loading" :tip="i18nStore.getText('common', 'loading')" style="display: block; width: 100%; min-height: 100vh;">
-        <a-layout>
-            <a-tabs :active-key="activeTab" @change="(k: any) => activeTab = k as string">
+    <a-spin :loading="loading" :tip="i18nStore.getText('common', 'loading')" class="app-spin">
+        <a-layout class="app-layout">
+            <a-tabs :active-key="activeTab" @change="(k: any) => activeTab = k as string" class="main-tabs">
                 <a-tab-pane key="flow">
                     <template #title>
                         <a-tooltip content="Shortcut: Alt+1">
@@ -264,7 +273,7 @@ onMounted(() => {
                             <span>{{ i18nStore.getText('searchTab', 'title') || 'Search' }}</span>
                         </a-tooltip>
                     </template>
-                    <SearchTab @SearchCommand="handleCommand" />
+                    <SearchTab v-model:mode="searchSubMode" @SearchCommand="handleCommand" />
                 </a-tab-pane>
                 <a-tab-pane key="bypass">
                     <template #title>
@@ -316,4 +325,60 @@ onMounted(() => {
     </a-spin>
 </template>
 
-<style scoped></style>
+<style scoped>
+.app-spin {
+    display: block;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+}
+
+.app-spin :deep(.arco-spin-children) {
+    height: 100%;
+    width: 100%;
+}
+
+.app-layout {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+}
+
+:deep(.main-tabs) {
+    height: 100%;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+/* メインの最上位タブヘッダーを上部に完全固定 */
+:deep(.main-tabs > .arco-tabs-nav) {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    flex-shrink: 0;
+    background-color: var(--color-bg-2, #232324);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+:deep(.main-tabs > .arco-tabs-content) {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* ネストされた縦タブ等を含むすべての arco-tabs でアクティブペインの高さを100%にし、縦溢れ時にスクロール可能にする */
+:deep(.arco-tabs-content > .arco-tabs-content-list) {
+    height: 100%;
+}
+
+:deep(.arco-tabs-content > .arco-tabs-content-list > .arco-tabs-content-item.arco-tabs-content-item-active) {
+    height: 100%;
+    overflow-y: auto;
+}
+
+:deep(.arco-tabs-content > .arco-tabs-content-list > .arco-tabs-content-item > .arco-tabs-pane) {
+    height: 100%;
+}
+</style>

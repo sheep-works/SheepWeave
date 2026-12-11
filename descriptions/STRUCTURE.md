@@ -88,7 +88,7 @@ src/
 │   ├── projectPrep.ts         # プロジェクト初期化
 │   ├── reviewHtmlExporter.ts  # レビュー用HTML出力
 │   ├── storage.ts             # ストレージ操作
-│   ├── suffolk.ts             # Suffolk (Pure Rust CLI) ラッパー（Java不要の高速抽出・マージ）
+│   ├── suffolk.ts             # Suffolk (Rust WASM / CLI) ラッパー（高速抽出・マージ、更新手順は descriptions/SUFFOLK_UPDATE.md 参照）
 │   ├── tikal.ts               # Okapi Framework (Tikal CLI) ラッパー
 │   ├── converter/             # データ変換
 │   │   ├── index.ts

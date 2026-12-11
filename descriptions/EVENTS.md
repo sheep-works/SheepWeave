@@ -57,6 +57,7 @@ Webview の `App.vue` (`handleCommand` 等) から `vscode.postMessage({ type, p
 | `load` | なし | 既存の作業中プロジェクト（`Working/` が存在する前提）の `project.json` を再読み込み、Webview・エディタに同期 |
 | `add-files` | なし | `Working/02_SOURCE` に追加されたファイルのみを増分パースして末尾に追加 |
 | `reanalyze` | なし | `01_REF` の TM/TB を再スキャンし、全セグメントの照合と類似度を再計算 |
+| `rebuild-concordance` | なし | `01_REF` の TM/TB を読み込み、FlexSearch コンコーダンス検索インデックスを再構築（プロジェクト再分析は行わない） |
 | `export-xliff` | なし | `.shwvt` の内容を XLIFF 形式 (`05_COMPLETED`) へ書き出す |
 | `merge-to-final` | なし | XLIFF を元のファイル形式（Office/XML等）に埋め戻し、最終成果物を生成 |
 | `advance-workflow` | `{ nextRole, nextName }` | ワークフローのステップを進める |

@@ -298,6 +298,12 @@ watch(() => props.config, (newVal) => {
                           <div style="font-size: 11px; color: var(--color-text-3); margin-top: 2px;">{{ i18nStore.getText('flowTab', 'reanalyzeRefSub') }}</div>
                         </div>
                       </a-doption>
+                      <a-doption value="rebuild-concordance">
+                        <div style="padding: 2px 4px;">
+                          <div style="font-weight: 600;">🔍 {{ i18nStore.getText('flowTab', 'addConcordanceRefTitle') }}</div>
+                          <div style="font-size: 11px; color: var(--color-text-3); margin-top: 2px;">{{ i18nStore.getText('flowTab', 'addConcordanceRefSub') }}</div>
+                        </div>
+                      </a-doption>
                     </template>
                   </a-dropdown>
                 </a-space>

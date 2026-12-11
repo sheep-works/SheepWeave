@@ -1,12 +1,37 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { IconSearch } from '@arco-design/web-vue/es/icon';
 import { useI18nStore } from '../store/i18n.ts';
+import { useShWvStore } from '../store/shwv.ts';
 import ConcordanceView from '../components/ConcordanceView.vue';
 import FilterView from '../components/FilterView.vue';
 
-const emit = defineEmits(['SearchCommand']);
-const mode = ref<'concordance' | 'filter'>('concordance');
+const props = defineProps<{
+    mode?: 'concordance' | 'filter';
+}>();
+
+const emit = defineEmits(['SearchCommand', 'update:mode']);
+const mode = ref<'concordance' | 'filter'>(props.mode || 'concordance');
+
+watch(() => props.mode, (newVal) => {
+    if (newVal) {
+        mode.value = newVal;
+    }
+});
+
+watch(mode, (newVal) => {
+    emit('update:mode', newVal);
+});
+
+const shwvStore = useShWvStore();
+
+// コンコーダンス検索結果が届いたとき、強制的にコンコーダンス表示へ切り替える
+watch(() => shwvStore.concordanceData, (newData) => {
+    if (newData) {
+        mode.value = 'concordance';
+        emit('update:mode', 'concordance');
+    }
+});
 
 const handleCommand = (cmd: string, payload?: any) => {
     emit('SearchCommand', cmd, payload);
@@ -57,6 +82,7 @@ const i18nStore = useI18nStore();
 
 .content-area {
     flex: 1;
+    min-height: 0;
     overflow: hidden; /* child components will handle their own scrolling */
 }
 </style>
