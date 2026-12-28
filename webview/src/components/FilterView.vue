@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue';
-import { 
-  IconFilter, 
-  IconCheckCircle, 
-  IconSync, 
-  IconUndo, 
-  IconLeft, 
+import {
+  IconFilter,
+  IconCheckCircle,
+  IconUndo,
+  IconLeft,
   IconRight,
   IconUnorderedList,
   IconFile,
-  IconCheck
+  IconCheck,
+  IconLocation,
+  IconEdit
 } from '@arco-design/web-vue/es/icon';
 import { useShWvStore } from '../store/shwv';
 import { useI18nStore } from '../store/i18n';
 import type { ShWvUnit } from '../../../src/types/datatype';
-import DualCodeMirror from './common/DualCodeMirror.vue';
 
 const shwvStore = useShWvStore();
 const i18nStore = useI18nStore();
@@ -32,10 +32,6 @@ const currentPage = ref(1);
 // 全体の訳文バッファと初期状態
 const allTargetLines = ref<string[]>([]);
 const originalTargetLines = ref<string[]>([]);
-
-// 現在のページのテキスト
-const targetText = ref('');
-const isLineCountMatching = ref(true);
 const isPropagating = ref(false);
 
 const totalUnits = computed(() => filteredUnits.value.length);
@@ -56,21 +52,10 @@ const currentPageUnits = computed(() => {
   return filteredUnits.value.slice(startIndex.value, endIndex.value);
 });
 
-// 原文テキスト（表示中のセグメントのみ）
-const sourceText = computed(() => {
-  return currentPageUnits.value.map(u => u.src || '').join('\n');
-});
-
-// ページ変更時に targetText を更新
-const syncTargetTextFromBuffer = () => {
-  const slice = allTargetLines.value.slice(startIndex.value, endIndex.value);
-  targetText.value = slice.join('\n');
-};
-
 const handleFilter = () => {
   isPropagating.value = true;
   emit('FilterCommand', 'save-and-propagate');
-  
+
   setTimeout(() => {
     if (isPropagating.value) {
       isPropagating.value = false;
@@ -98,41 +83,27 @@ const applyFilterLogic = () => {
 
     filteredUnits.value = JSON.parse(JSON.stringify(sorted));
     currentPage.value = 1;
-    
+
     // 全体バッファの初期化
     const initialTgtLines = filteredUnits.value.map(u => u.tgt || '');
     allTargetLines.value = [...initialTgtLines];
     originalTargetLines.value = [...initialTgtLines];
-
-    syncTargetTextFromBuffer();
   } catch (err: any) {
     console.error('[FilterView] Filter logic error:', err);
   }
 };
 
-// ページ切り替え or 表示モード変更時の監視
-watch([currentPage, displayMode], () => {
-  syncTargetTextFromBuffer();
-});
-
-// エディタ側での訳文編集を全体バッファへ反映
-const handleTargetUpdate = (newText: string) => {
-  targetText.value = newText;
-  const newLines = newText.split('\n');
-
-  // 表示中のスライス範囲を更新
-  for (let i = 0; i < newLines.length; i++) {
-    const bufferIdx = startIndex.value + i;
-    if (bufferIdx < allTargetLines.value.length) {
-      allTargetLines.value[bufferIdx] = newLines[i];
-    }
-  }
+// 個別ユニットが変更されているか判定
+const isUnitModified = (bufferIdx: number): boolean => {
+  const unit = filteredUnits.value[bufferIdx];
+  if (!unit || unit.idx < 0) return false;
+  return (allTargetLines.value[bufferIdx] ?? '') !== (originalTargetLines.value[bufferIdx] ?? '');
 };
 
 // 全体を通した変更箇所の算出
 const modifiedUpdates = computed(() => {
   if (filteredUnits.value.length === 0) return [];
-  
+
   const updates: { idx: number; tgt: string }[] = [];
 
   for (let i = 0; i < filteredUnits.value.length; i++) {
@@ -179,11 +150,37 @@ const currentPageModifiedUpdates = computed(() => {
 
 const currentPageModifiedCount = computed(() => currentPageModifiedUpdates.value.length);
 
+// 個別ユニットを元に戻す
+const handleResetSingle = (bufferIdx: number) => {
+  allTargetLines.value[bufferIdx] = originalTargetLines.value[bufferIdx] ?? '';
+};
+
+// 個別ユニットのみ反映
+const handleApplySingle = (bufferIdx: number) => {
+  const unit = filteredUnits.value[bufferIdx];
+  if (!unit || unit.idx < 0) return;
+
+  const currentLine = allTargetLines.value[bufferIdx] ?? '';
+  if (currentLine === (originalTargetLines.value[bufferIdx] ?? '')) return;
+
+  emit('FilterCommand', 'update-units', [{ idx: unit.idx, tgt: currentLine }]);
+  originalTargetLines.value[bufferIdx] = currentLine;
+};
+
+// 個別ユニットを確定
+const handleConfirmSingle = (bufferIdx: number) => {
+  const unit = filteredUnits.value[bufferIdx];
+  if (!unit || unit.idx < 0) return;
+
+  const currentLine = allTargetLines.value[bufferIdx] ?? '';
+  emit('FilterCommand', 'confirm-units', [{ idx: unit.idx, tgt: currentLine }]);
+  originalTargetLines.value[bufferIdx] = currentLine;
+  unit.status = 'confirmed';
+};
+
 // 全体の変更を一括適用
 const handleApplyAll = () => {
-  if (!isLineCountMatching.value || modifiedUpdates.value.length === 0) {
-    return;
-  }
+  if (modifiedUpdates.value.length === 0) return;
 
   const safePayload = JSON.parse(JSON.stringify(modifiedUpdates.value));
   emit('FilterCommand', 'update-units', safePayload);
@@ -205,6 +202,7 @@ const handleConfirmFiltered = () => {
         idx: unit.idx,
         tgt: currentLine !== undefined ? currentLine : unit.tgt
       });
+      unit.status = 'confirmed';
     }
   }
 
@@ -218,9 +216,7 @@ const handleConfirmFiltered = () => {
 
 // 現在表示中のページの内容のみを反映
 const handleApplyCurrentPage = () => {
-  if (!isLineCountMatching.value || currentPageModifiedUpdates.value.length === 0) {
-    return;
-  }
+  if (currentPageModifiedUpdates.value.length === 0) return;
 
   const safePayload = JSON.parse(JSON.stringify(currentPageModifiedUpdates.value));
   emit('FilterCommand', 'update-units', safePayload);
@@ -234,17 +230,12 @@ const handleApplyCurrentPage = () => {
 
 const handleResetTarget = () => {
   allTargetLines.value = [...originalTargetLines.value];
-  syncTargetTextFromBuffer();
 };
 
-const clearFilter = () => {
-  srcFilter.value = '';
-  tgtFilter.value = '';
-  handleFilter();
-};
-
-const handleLineMismatch = (matching: boolean) => {
-  isLineCountMatching.value = matching;
+const handleJumpToLine = (idx: number) => {
+  if (idx >= 0) {
+    emit('FilterCommand', 'goto-line', { line: idx });
+  }
 };
 
 const prevPage = () => {
@@ -256,6 +247,30 @@ const prevPage = () => {
 const nextPage = () => {
   if (currentPage.value < totalPages.value) {
     currentPage.value++;
+  }
+};
+
+// HTMLエスケープ + キーワードハイライト
+const escapeHtml = (str: string): string => {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
+const highlightText = (text: string, query: string): string => {
+  const safe = escapeHtml(text || '');
+  const trimmed = query.trim();
+  if (!trimmed) return safe;
+
+  const escapedQuery = escapeHtml(trimmed).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  try {
+    const regex = new RegExp(`(${escapedQuery})`, 'gi');
+    return safe.replace(regex, '<mark class="filter-hl">$1</mark>');
+  } catch {
+    return safe;
   }
 };
 </script>
@@ -292,16 +307,16 @@ const nextPage = () => {
             <template #icon><icon-filter /></template>
             {{ i18nStore.getText('searchTab', 'filterBtn') || '抽出' }}
           </a-button>
-          
+
           <!-- 表示中のみ反映ボタン (分割表示時) -->
           <a-button
             v-if="displayMode === 'paged' && totalPages > 1"
             type="primary"
             status="success"
             size="small"
-            :disabled="!isLineCountMatching || currentPageModifiedCount === 0"
+            :disabled="currentPageModifiedCount === 0"
             @click="handleApplyCurrentPage"
-            title="現在表示されている20行の中の変更分のみを反映します"
+            title="現在表示されているページの編集分のみを反映します"
           >
             <template #icon><icon-check /></template>
             {{ i18nStore.getText('searchTab', 'applyCurrentBtn', { count: currentPageModifiedCount }) || `表示中を反映 (${currentPageModifiedCount})` }}
@@ -312,7 +327,7 @@ const nextPage = () => {
             type="primary"
             :status="displayMode === 'paged' && totalPages > 1 ? 'warning' : 'success'"
             size="small"
-            :disabled="!isLineCountMatching || modifiedCount === 0"
+            :disabled="modifiedCount === 0"
             @click="handleApplyAll"
             :title="displayMode === 'paged' && totalPages > 1 ? '他ページを含むすべての変更分を一括反映します' : 'すべての変更分を反映します'"
           >
@@ -337,7 +352,7 @@ const nextPage = () => {
               type="outline"
               status="success"
               size="small"
-              :disabled="totalUnits === 0 || !isLineCountMatching"
+              :disabled="totalUnits === 0"
               :title="'抽出された全セグメントを一括確定します'"
             >
               <template #icon><icon-check-circle /></template>
@@ -365,7 +380,7 @@ const nextPage = () => {
         <a-radio-group v-model="displayMode" type="button" size="mini">
           <a-radio value="paged">
             <template #icon><icon-file /></template>
-            20行分割
+            20件分割
           </a-radio>
           <a-radio value="all">
             <template #icon><icon-unordered-list /></template>
@@ -381,7 +396,7 @@ const nextPage = () => {
         </a-button>
 
         <span class="page-indicator">
-          {{ startIndex + 1 }} - {{ endIndex }} / <b>{{ totalUnits }}</b> 件 
+          {{ startIndex + 1 }} - {{ endIndex }} / <b>{{ totalUnits }}</b> 件
           <span class="page-num">({{ currentPage }} / {{ totalPages }} ページ)</span>
         </span>
 
@@ -396,27 +411,129 @@ const nextPage = () => {
       </div>
     </div>
 
-    <!-- Editor / Results Area -->
-    <div class="editor-wrapper">
-      <div v-if="totalUnits > 0" class="editor-container">
-        <DualCodeMirror
-          :key="`${displayMode}-${currentPage}`"
-          :source-text="sourceText"
-          :target-text="targetText"
-          :source-highlight="srcFilter"
-          :target-highlight="tgtFilter"
-          :allow-newline="false"
-          @update:target-text="handleTargetUpdate"
-          @line-mismatch="handleLineMismatch"
-        />
+    <!-- Card List Area -->
+    <div class="cards-scroll-wrapper">
+      <div v-if="totalUnits > 0" class="cards-list">
+        <div
+          v-for="(unit, localIdx) in currentPageUnits"
+          :key="unit.idx === -1 ? `tm-${startIndex + localIdx}` : `unit-${unit.idx}`"
+          class="unit-card"
+          :class="{
+            'is-modified': isUnitModified(startIndex + localIdx),
+            'is-tm': unit.idx === -1
+          }"
+        >
+          <!-- Card Header -->
+          <div class="unit-card-header">
+            <div class="header-left">
+              <a-tag
+                :color="unit.idx === -1 ? 'orange' : 'arcoblue'"
+                size="small"
+                :class="{ 'clickable-tag': unit.idx >= 0 }"
+                :title="unit.idx >= 0 ? 'クリックしてエディタの該当行へジャンプ' : '参照メモリ (TM)'"
+                @click="unit.idx >= 0 && handleJumpToLine(unit.idx)"
+              >
+                <template v-if="unit.idx >= 0" #icon><icon-location /></template>
+                {{ unit.idx === -1 ? 'TM' : `#${unit.idx}` }}
+              </a-tag>
+
+              <a-tag
+                v-if="unit.idx >= 0"
+                :color="unit.status === 'confirmed' ? 'green' : 'gray'"
+                size="small"
+              >
+                {{ unit.status === 'confirmed' ? '確定済み' : '未確定' }}
+              </a-tag>
+
+              <a-tag v-if="isUnitModified(startIndex + localIdx)" color="gold" size="small">
+                変更あり
+              </a-tag>
+            </div>
+
+            <div v-if="unit.idx >= 0" class="header-right">
+              <a-space size="mini">
+                <a-button
+                  v-if="isUnitModified(startIndex + localIdx)"
+                  size="mini"
+                  type="text"
+                  status="warning"
+                  @click="handleResetSingle(startIndex + localIdx)"
+                  title="元の訳文に戻す"
+                >
+                  <template #icon><icon-undo /></template>
+                  戻す
+                </a-button>
+
+                <a-button
+                  v-if="isUnitModified(startIndex + localIdx)"
+                  size="mini"
+                  type="primary"
+                  status="success"
+                  @click="handleApplySingle(startIndex + localIdx)"
+                  title="このセグメントのみ反映"
+                >
+                  <template #icon><icon-check /></template>
+                  反映
+                </a-button>
+
+                <a-button
+                  v-if="unit.status !== 'confirmed' || isUnitModified(startIndex + localIdx)"
+                  size="mini"
+                  type="outline"
+                  status="success"
+                  @click="handleConfirmSingle(startIndex + localIdx)"
+                  title="このセグメントを確定"
+                >
+                  <template #icon><icon-check-circle /></template>
+                  確定
+                </a-button>
+              </a-space>
+            </div>
+          </div>
+
+          <!-- Vertical Content: Source -> Target -> Memo -->
+          <div class="unit-card-body">
+            <!-- Source (原文) -->
+            <div class="segment-block src-block">
+              <div class="block-label">
+                <span class="dot dot-src"></span>
+                <span>原文 (SRC)</span>
+              </div>
+              <div class="src-text" v-html="highlightText(unit.src || '', srcFilter)"></div>
+            </div>
+
+            <!-- Target (訳文) -->
+            <div class="segment-block tgt-block">
+              <div class="block-label">
+                <span class="dot dot-tgt"></span>
+                <span>訳文 (TGT)</span>
+                <span v-if="unit.idx === -1" class="readonly-hint">(参照TM・読み取り専用)</span>
+              </div>
+              <a-textarea
+                v-model="allTargetLines[startIndex + localIdx]"
+                :readonly="unit.idx === -1"
+                :auto-size="{ minRows: 1, maxRows: 8 }"
+                :placeholder="unit.idx === -1 ? '' : '訳文を入力...'"
+                class="tgt-textarea"
+              />
+            </div>
+
+            <!-- Memo (メモが存在する場合に表示) -->
+            <div v-if="unit.memo" class="segment-memo">
+              <icon-edit style="font-size: 12px; opacity: 0.7; flex-shrink: 0;" />
+              <span class="memo-text">{{ unit.memo }}</span>
+            </div>
+          </div>
+        </div>
       </div>
+
       <a-empty v-else class="empty-state">
         <template #extra>
           <a-typography-text v-if="srcFilter || tgtFilter">
             {{ i18nStore.getText('searchTab', 'noUnitsMatch', { keyword: srcFilter || tgtFilter }) || `"${srcFilter || tgtFilter}" に一致するセグメントはありません` }}
           </a-typography-text>
           <a-typography-text v-else type="secondary">
-            {{ i18nStore.getText('searchTab', 'enterKeywordsPrompt') || 'キーワードを入力してセグメントを抽出し、2画面エディタで一括編集できます' }}
+            {{ i18nStore.getText('searchTab', 'enterKeywordsPrompt') || 'キーワードを入力してセグメントを抽出し、カード形式で個別に編集できます' }}
           </a-typography-text>
         </template>
       </a-empty>
@@ -444,9 +561,9 @@ const nextPage = () => {
   justify-content: space-between;
   padding: 4px 8px;
   margin-bottom: 8px;
-  background-color: #1a1d2e;
+  background-color: var(--vscode-sideBar-background, #1a1d2e);
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.08));
   flex-shrink: 0;
 }
 
@@ -468,28 +585,156 @@ const nextPage = () => {
 
 .page-indicator {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.7));
 }
 
 .page-num {
-  color: rgba(255, 255, 255, 0.4);
+  opacity: 0.6;
   font-size: 11px;
   margin-left: 4px;
 }
 
-.editor-wrapper {
+.cards-scroll-wrapper {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
-.editor-container {
-  flex: 1;
-  height: 100%;
-  min-height: 0;
+.cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 16px;
+}
+
+.unit-card {
+  background: var(--vscode-editor-background, #1e1e2e);
+  border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.12));
+  border-radius: 6px;
   overflow: hidden;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.unit-card.is-modified {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+
+.unit-card.is-tm {
+  opacity: 0.85;
+}
+
+.unit-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--vscode-sideBarSectionHeader-background, rgba(255, 255, 255, 0.04));
+  border-bottom: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.08));
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+}
+
+.clickable-tag {
+  cursor: pointer;
+}
+
+.clickable-tag:hover {
+  opacity: 0.85;
+}
+
+.unit-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.segment-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.block-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground, rgba(255, 255, 255, 0.65));
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot-src {
+  background-color: #60a5fa;
+}
+
+.dot-tgt {
+  background-color: #34d399;
+}
+
+.readonly-hint {
+  font-weight: normal;
+  opacity: 0.7;
+}
+
+.src-text {
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--vscode-textBlockQuote-background, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--vscode-widget-border, rgba(255, 255, 255, 0.06));
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.src-text :deep(mark.filter-hl) {
+  background-color: rgba(250, 204, 21, 0.35);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.tgt-textarea {
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.segment-memo {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--vscode-editor-inactiveSelectionBackground, rgba(255, 255, 255, 0.04));
+  border-left: 2px solid var(--vscode-textLink-foreground, #60a5fa);
+  font-size: 12px;
+  opacity: 0.85;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .empty-state {

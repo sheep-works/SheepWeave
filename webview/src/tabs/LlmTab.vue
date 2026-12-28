@@ -740,6 +740,16 @@ function jumpToUnitLine(idx: number) {
               {{ i18nStore.getText('llmTab', 'autoReflectHelp') || 'LLM の出力結果を翻訳メモリ候補 (refs.tm) に自動登録します' }}
             </div>
           </a-card>
+
+          <a-card :title="i18nStore.getText('llmTab', 'agentRulesCardTitle') || 'AI エージェント用スキル・ルール配置'" :bordered="false" class="premium-card schema-card">
+            <p style="margin-top: 0; color: var(--color-text-2); font-size: 13px; line-height: 1.6;">
+              {{ i18nStore.getText('llmTab', 'agentRulesDescription') || 'project.json から開始した場合などに、AI エージェント用ルール（SHEEPWEAVE_RULES.md、.cursorrules 等）をプロジェクトルートへ配置・更新します。' }}
+            </p>
+            <a-button type="outline" @click="emit('LlmCommand', 'setup-agent-rules')" style="margin-top: 8px;">
+              <template #icon><icon-download /></template>
+              {{ i18nStore.getText('llmTab', 'setupAgentRulesBtn') || 'LLM用スキルを配置' }}
+            </a-button>
+          </a-card>
         </div>
       </a-tab-pane>
     </a-tabs>

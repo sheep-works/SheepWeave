@@ -4,6 +4,9 @@ import { useShWvStore } from '../store/shwv';
 import { useI18nStore } from '../store/i18n';
 import { DiffUtils, type DiffResult } from '../utils/diffUtils';
 import { getVsCodeApi } from '../vscode';
+import TermEditorView from '../components/TermEditorView.vue';
+import GitSnapshotView from '../components/GitSnapshotView.vue';
+import BatchProcessView from '../components/BatchProcessView.vue';
 import {
   IconTool,
   IconPlayArrow,
@@ -48,6 +51,7 @@ function handleAutoReplace() {
 
 // ==================== Virtual Merge Mode ====================
 const droppedPatchUnits = ref<any[]>([]);
+const droppedPatchTerms = ref<{ src: string; tgt: string }[]>([]);
 const patchFileName = ref('');
 const isDragging = ref(false);
 
@@ -73,6 +77,15 @@ function handleFileDrop(e: DragEvent) {
       const parsed = JSON.parse(content);
       if (Array.isArray(parsed)) {
         droppedPatchUnits.value = parsed;
+        droppedPatchTerms.value = [];
+      } else if (parsed && typeof parsed === 'object') {
+        if (parsed.body && (Array.isArray(parsed.body.units) || Array.isArray(parsed.body.terms))) {
+          droppedPatchUnits.value = Array.isArray(parsed.body.units) ? parsed.body.units : [];
+          droppedPatchTerms.value = Array.isArray(parsed.body.terms) ? parsed.body.terms : [];
+        } else if (Array.isArray(parsed.units) || Array.isArray(parsed.terms)) {
+          droppedPatchUnits.value = Array.isArray(parsed.units) ? parsed.units : [];
+          droppedPatchTerms.value = Array.isArray(parsed.terms) ? parsed.terms : [];
+        }
       }
     } catch (err) {
       console.error('Failed to parse dropped patch JSON', err);
@@ -82,20 +95,25 @@ function handleFileDrop(e: DragEvent) {
 }
 
 function executeDroppedMerge() {
-  if (droppedPatchUnits.value.length === 0) return;
+  if (droppedPatchUnits.value.length === 0 && droppedPatchTerms.value.length === 0) return;
   const vscode = getVsCodeApi();
   if (vscode) {
     vscode.postMessage({
       type: 'merge-patch-content',
-      data: droppedPatchUnits.value
+      data: {
+        units: JSON.parse(JSON.stringify(droppedPatchUnits.value)),
+        terms: JSON.parse(JSON.stringify(droppedPatchTerms.value))
+      }
     });
     droppedPatchUnits.value = [];
+    droppedPatchTerms.value = [];
     patchFileName.value = '';
   }
 }
 
 function clearDroppedPatch() {
   droppedPatchUnits.value = [];
+  droppedPatchTerms.value = [];
   patchFileName.value = '';
 }
 
@@ -468,7 +486,12 @@ const filteredBatchDiff = computed(() => {
 
     <a-divider style="margin: 16px 0;" />
 
-    <a-tabs position="left" v-model="activeTab" style="flex: 1; min-height: 0;">
+    <a-tabs
+      position="left"
+      :active-key="shwvStore.toolsSubTab"
+      @change="(k: any) => shwvStore.setToolsSubTab(String(k))"
+      style="flex: 1; min-height: 0;"
+    >
       <!-- 1. Diff Subtab (訳文差分検証) -->
       <a-tab-pane key="diff" :title="i18nStore.getText('toolsTab', 'diffSubtab') || '差分'">
         <div class="pane-content">
@@ -801,7 +824,14 @@ const filteredBatchDiff = computed(() => {
         </div>
       </a-tab-pane>
 
-      <!-- 4. Auto Replacement Subtab (自動置換) -->
+      <!-- 4. Batch Processing Subtab (一括処理 / TM一括適用) -->
+      <a-tab-pane key="batch" :title="i18nStore.getText('toolsTab', 'batchSubtab') || '一括処理'">
+        <div class="pane-content">
+          <BatchProcessView />
+        </div>
+      </a-tab-pane>
+
+      <!-- 5. Auto Replacement Subtab (自動置換) -->
       <a-tab-pane key="replace" :title="i18nStore.getText('toolsTab', 'autoReplaceSubtab') || '自動置換'">
         <div class="pane-content">
           <a-card :bordered="false" class="tools-card" style="margin-bottom: 16px;">
@@ -955,10 +985,10 @@ const filteredBatchDiff = computed(() => {
           </a-card>
 
           <!-- Dropped Patch Preview Card -->
-          <a-card v-if="droppedPatchUnits.length > 0" :bordered="false" class="tools-card">
+          <a-card v-if="droppedPatchUnits.length > 0 || droppedPatchTerms.length > 0" :bordered="false" class="tools-card">
             <template #title>
               <div style="display: flex; align-items: center; justify-content: space-between;">
-                <span>{{ patchFileName }} - {{ i18nStore.getText('toolsTab', 'mergePreviewTitle', { count: droppedPatchUnits.length }) || `パッチプレビュー (${droppedPatchUnits.length} 件)` }}</span>
+                <span>{{ patchFileName }} - パッチプレビュー (セグメント: {{ droppedPatchUnits.length }} 件 / 用語: {{ droppedPatchTerms.length }} 件)</span>
                 <a-space>
                   <a-button type="primary" status="success" size="small" @click="executeDroppedMerge">
                     <template #icon><icon-check-circle /></template>
@@ -985,6 +1015,20 @@ const filteredBatchDiff = computed(() => {
               </div>
             </div>
           </a-card>
+        </div>
+      </a-tab-pane>
+
+      <!-- 7. Terms Subtab (進行中の用語管理) -->
+      <a-tab-pane key="terms" :title="i18nStore.getText('toolsTab', 'termsSubtab') || '用語管理'">
+        <div class="pane-content" style="display: flex; flex-direction: column; overflow: hidden;">
+          <TermEditorView />
+        </div>
+      </a-tab-pane>
+
+      <!-- 8. Git Management Subtab (JSONLバックアップ & Git履歴管理) -->
+      <a-tab-pane key="git" :title="i18nStore.getText('toolsTab', 'gitSubtab') || 'Git管理'">
+        <div class="pane-content">
+          <GitSnapshotView />
         </div>
       </a-tab-pane>
     </a-tabs>

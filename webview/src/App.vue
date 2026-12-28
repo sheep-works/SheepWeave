@@ -50,6 +50,11 @@ const config = ref({
 });
 
 function handleCommand(command: string, payload?: any) {
+    if (command === 'navigate-tools-subtab') {
+        shwvStore.setToolsSubTab(payload?.subTab || 'batch');
+        activeTab.value = 'tools';
+        return;
+    }
     if (vscode) {
         // DataCloneError回避のためペイロードのProxyを確実に除去
         const rawPayload = payload ? JSON.parse(JSON.stringify(payload)) : undefined;
@@ -155,6 +160,11 @@ onMounted(() => {
             case 'UNITS_UPDATED':
                 if (message.data.units) shwvStore.updateUnits(message.data.units);
                 if (message.data.meta) shwvStore.meta = message.data.meta;
+                break;
+            case 'TERMS_UPDATED':
+                if (message.data?.terms !== undefined) {
+                    shwvStore.setTerms(message.data.terms);
+                }
                 break;
             case 'CURSOR_MOVED':
                 if (message.data && typeof message.data.newPos === 'number') {

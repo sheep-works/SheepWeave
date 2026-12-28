@@ -28,9 +28,9 @@ SheepWeave プロジェクトは以下の階層構造で構成されます。
 │   ├── 02_SOURCE/                 # 翻訳対象の原本ファイル（Data/ からコピー）
 │   ├── 03_XLF_JSON/               # Tikal抽出された中間 XLIFF ファイル
 │   ├── 04_SHWV/                   # エディタ用テキストファイル (Source.shwvs, Target.shwvt)
-│   ├── 05_COMPLETED/              # 翻訳完了後の最新 XLIFF
+│   ├── 05_COMPLETED/              # 翻訳完了後の最新 XLIFF、project.json、および再利用資産 (tm_<projectName>.jsonl, tb_<projectName>.jsonl)
 │   ├── 06_PACKAGE/                # 元ファイル形式へ埋め戻された最終納品成果物
-│   └── 99_MANAGE/                 # 分割・インポート・エクスポート作業用領域
+│   └── 99_MANAGE/                 # 分割・エクスポート作業用領域、および作業スナップショット (working.jsonl + 閉域 .git/)
 │
 ├── prompts/                       # LLM翻訳用のカスタムプロンプト定義ファイル
 └── filters/                       # Okapi Framework 向けのカスタムフィルタ (.fprm)
@@ -185,8 +185,8 @@ Ver 1.1 以降、SheepWeave では個別キャッシュファイルを廃止し�
 各翻訳セグメントのデータ本体。
 - `idx`: セグメント番号（1始まり）
 - `src`: 原文テキスト（改行は実改行 `\n` または `\r\n` として保持。エディタ展開時に `{@n}` / `{@r}` にエスケープ）
-- `tgt`: 訳文テキスト（エディタでの編集対象。保存・確定時に `{@n}` / `{@r}` から実改行へ復元）
-- `pre`: 機械翻訳や初期訳文
+- `tgt`: 訳文テキスト（エディタでの編集対象。保存・確定時に `{@n}` / `{@r}` から実改行へ復元。なお未確定行 `status < workflow.index` においてエディタ上の文字列が初期フォールバック `pre || src` から未変更の場合は `""` のまま維持され、書き換えられた行のみ下書きとして保存される）
+- `pre`: 機械翻訳・TM一括適用・前工程訳などの初期訳文（`tgt` が空の間、`Target.shwvt` および XLIFF 出力では `pre` が優先表示される）
 - `status`: 確定ステータス（0: 未確定, 1以上: 確定済み）
 - `note`: 原文ファイル由来のコメント・指示。マルチメディア連携用の `@md[[...]]` メタデータを含む。
 - `memo`: ユーザー定義の備考・指示メモ（Ver 1.5 で追加。翻訳タブで自由に編集・保存可能）。
@@ -207,3 +207,19 @@ Okapi Tikal の抽出設定およびステータス。
 1. **最新統合形式 (Ver 1.1〜1.5)**: `define.name === 'SHWV_DATA'` かつ `projectInfo` を含む場合、最新形式として即座にメモリに展開。
 2. **移行形式 (Ver 1.0)**: `define.name === 'SHWV_DATA'` だが `projectInfo` が外部にある場合、それを自動結合。
 3. **レガシー形式 (Ver 1.0 未満の旧 project.json)**: ルートに `projectName` が直接置かれている旧形式を検出した場合、自動的に Ver 1.5 形式へ内部変換し、保存時（`save()`）に最新の統合構造へ透過的にアップグレード。
+
+---
+
+## 5. JSONL 連携・スナップショットファイル仕様 (Ver 0.4〜)
+
+### A. 完了時出力資産 (`Working/05_COMPLETED/`)
+「完了 (`export-xliff`)」または「パッケージ化 (`merge-to-final`)」実行時、次パートや後続案件の `Data/Ref/` にそのまま投入可能な JSONL 資産が自動生成されます。
+- **`tm_<projectName>.jsonl`**: `body.units` のうち翻訳済み（`tgt` が非空）のセグメントを抽出した翻訳メモリ。
+  - スキーマ: `{"idx": 1, "src": "...", "tgt": "...", "note": "...", "file": "Sample.docx"}` （`note` は存在時のみ）
+- **`tb_<projectName>.jsonl`**: `body.terms`（作業中に登録・管理された進行中の用語）を抽出した用語集。同一 `src` の複数訳語は `tgts` 配列に統合。
+  - スキーマ: `{"idx": 1, "src": "...", "tgts": ["訳語A"], "file": "SampleProject"}`
+
+### B. 作業中スナップショット＆閉域 Git 管理 (`Working/99_MANAGE/`)
+- **`working.jsonl`**: `project.json` の `body.units` から翻訳点検に必要な6項目のみを固定キー順で切り出した1行1セグメントの JSONL ファイル。
+  - スキーマ: `{"idx": 1, "src": "...", "tgt": "...", "pre": "...", "note": "", "memo": ""}`
+- **`Working/99_MANAGE/.git`**: `working.jsonl` のみを追跡対象（`.gitignore` でホワイトリスト管理）とする独立した閉域 Git リポジトリ。次回初期化（`archiveWorking`）時には `Working/` ごと `Archive/YYYYMMDD/99_MANAGE/.git` へ自動退避され、案件単位の修正履歴・コミット意図が保全されます。

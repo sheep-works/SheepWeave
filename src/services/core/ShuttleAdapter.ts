@@ -129,72 +129,52 @@ export class ShuttleAnalyzer {
             currentUnit.ref.tms = diffedTms.slice(0, 5);
 
             // 2. Process TB Matches (Glossary)
+            const mergeTbEntry = (tb: any) => {
+                if (!tb) return;
+                const tbTargets: string[] = Array.isArray(tb.tgts)
+                    ? tb.tgts.filter((t: any) => typeof t === 'string' && t.length > 0)
+                    : (tb.tgt ? [tb.tgt] : []);
+                const tbForbiddens: string[] = Array.isArray(tb.forbiddens) ? tb.forbiddens : [];
+                let existingEntry = currentUnit.ref.tb.find(t => t.src === tb.src);
+
+                if (existingEntry) {
+                    for (const t of tbTargets) {
+                        if (!existingEntry.tgts.includes(t)) {
+                            existingEntry.tgts.push(t);
+                        }
+                    }
+                    if (tbForbiddens.length > 0) {
+                        if (!existingEntry.forbiddens) {
+                            existingEntry.forbiddens = [];
+                        }
+                        for (const f of tbForbiddens) {
+                            if (!existingEntry.forbiddens.includes(f)) {
+                                existingEntry.forbiddens.push(f);
+                            }
+                        }
+                    }
+                } else {
+                    currentUnit.ref.tb.push({
+                        src: tb.src,
+                        tgts: [...tbTargets],
+                        ...(tbForbiddens.length > 0 ? { forbiddens: [...tbForbiddens] } : {}),
+                        file: (tb.file as string) || '',
+                    });
+                }
+            };
+
             if (!legacy) {
                 // WASM Aho-Corasick result
                 const tbIndices = currentResult.g || [];
                 for (const tbIdx of tbIndices) {
-                    const tb = termbase[tbIdx];
-                    if (!tb) continue;
-
-                    const tbTarget = tb.tgt || '';
-                    const tbForbiddens = tb.forbiddens || [];
-                    let existingEntry = currentUnit.ref.tb.find(t => t.src === tb.src);
-
-                    if (existingEntry) {
-                        if (tbTarget && !existingEntry.tgts.includes(tbTarget)) {
-                            existingEntry.tgts.push(tbTarget);
-                        }
-                        if (tbForbiddens.length > 0) {
-                            if (!existingEntry.forbiddens) {
-                                existingEntry.forbiddens = [];
-                            }
-                            for (const f of tbForbiddens) {
-                                if (!existingEntry.forbiddens.includes(f)) {
-                                    existingEntry.forbiddens.push(f);
-                                }
-                            }
-                        }
-                    } else {
-                        currentUnit.ref.tb.push({
-                            src: tb.src,
-                            tgts: tbTarget ? [tbTarget] : [],
-                            ...(tbForbiddens.length > 0 ? { forbiddens: [...tbForbiddens] } : {}),
-                            file: (tb.file as string) || '',
-                        });
-                    }
+                    mergeTbEntry(termbase[tbIdx]);
                 }
             } else {
                 // Legacy substring-based matching
                 for (let j = 0; j < termbase.length; j++) {
                     const tb = termbase[j];
-                    if (!tb) continue;
-                    if (tb.src && currentUnit.src.includes(tb.src)) {
-                        const tbTarget = tb.tgt || '';
-                        const tbForbiddens = tb.forbiddens || [];
-                        let existingEntry = currentUnit.ref.tb.find(t => t.src === tb.src);
-
-                        if (existingEntry) {
-                            if (tbTarget && !existingEntry.tgts.includes(tbTarget)) {
-                                existingEntry.tgts.push(tbTarget);
-                            }
-                            if (tbForbiddens.length > 0) {
-                                if (!existingEntry.forbiddens) {
-                                    existingEntry.forbiddens = [];
-                                }
-                                for (const f of tbForbiddens) {
-                                    if (!existingEntry.forbiddens.includes(f)) {
-                                        existingEntry.forbiddens.push(f);
-                                    }
-                                }
-                            }
-                        } else {
-                            currentUnit.ref.tb.push({
-                                src: tb.src,
-                                tgts: tbTarget ? [tbTarget] : [],
-                                ...(tbForbiddens.length > 0 ? { forbiddens: [...tbForbiddens] } : {}),
-                                file: (tb.file as string) || '',
-                            });
-                        }
+                    if (tb && tb.src && currentUnit.src.includes(tb.src)) {
+                        mergeTbEntry(tb);
                     }
                 }
             }

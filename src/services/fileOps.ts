@@ -10,6 +10,7 @@ import { isSuffolkSupported, resolveSuffolkPath, runSuffolkFilter, runSuffolkMer
 import { ProjectManager, ProjectFileStatus } from './core/ProjectManager';
 import { SheepShuttle } from '../management';
 import { setupAgentRules } from './agentRules';
+import { buildCompletedTmJsonl, buildCompletedTbJsonl } from '../utils/refJsonl';
 
 // Helper to ensure directory exists
 export function ensureDir(p: string) { if (!fs.existsSync(p)) fs.mkdirSync(p, { recursive: true }); }
@@ -190,7 +191,16 @@ function moveRecursive(src: string, dest: string) {
             moveRecursive(srcPath, destPath);
             fs.rmdirSync(srcPath); // remove empty dir after move
         } else {
-            fs.renameSync(srcPath, destPath);
+            try {
+                fs.renameSync(srcPath, destPath);
+            } catch (e: any) {
+                if (e && (e.code === 'EPERM' || e.code === 'EACCES')) {
+                    try { fs.chmodSync(srcPath, 0o666); } catch (_) {}
+                    fs.renameSync(srcPath, destPath);
+                } else {
+                    throw e;
+                }
+            }
         }
     }
 }
@@ -214,7 +224,8 @@ function createWorking(root: string) {
         '03_XLF_JSON',
         '04_SHWV',
         '05_COMPLETED',
-        '06_PACKAGE'
+        '06_PACKAGE',
+        '99_MANAGE'
     ];
     dirs.forEach(d => ensureDir(path.join(working, d)));
 
@@ -488,18 +499,28 @@ export async function postprocessor(root: string) {
         const parsed = JSON.parse(content);
         data.meta = parsed.meta;
         data.body = parsed.body;
+        if (parsed.projectInfo) {
+            data.projectInfo = parsed.projectInfo;
+        }
 
         if (exists(shwvtPath)) {
             data.update(shwvtPath);
+            data.save(root);
         }
 
         const completedDir = path.join(root, 'Working', '05_COMPLETED');
         ensureDir(completedDir);
 
-        // Copy project.json for persistence in Completed
+        // Copy latest project.json for persistence in Completed
         if (exists(storagePath)) {
             fs.copyFileSync(storagePath, path.join(completedDir, 'project.json'));
         }
+
+        // Export reusable TM and working TB JSONL assets in Completed
+        const tmJsonl = buildCompletedTmJsonl(data);
+        const tbJsonl = buildCompletedTbJsonl(data);
+        fs.writeFileSync(path.join(completedDir, tmJsonl.fileName), tmJsonl.content, 'utf-8');
+        fs.writeFileSync(path.join(completedDir, tbJsonl.fileName), tbJsonl.content, 'utf-8');
 
         // Copy all JSON ShWvData files for persistence in Completed
         const xlfJsonDir = path.join(root, 'Working', '03_XLF_JSON');
@@ -962,14 +983,54 @@ export async function exportScopedPatch(root: string): Promise<{ exportPath: str
     ensureDir(shwvDir);
     const exportPath = path.join(shwvDir, filename);
 
-    fs.writeFileSync(exportPath, JSON.stringify(patchUnits, null, 2), 'utf-8');
+    const payload = {
+        units: patchUnits,
+        terms: data.body.terms || []
+    };
+
+    fs.writeFileSync(exportPath, JSON.stringify(payload, null, 2), 'utf-8');
     return { exportPath, count: patchUnits.length };
 }
 
+export interface ExtractedPatchPayload {
+    units: Array<Partial<ShWvUnit> & { idx: number }>;
+    terms: Array<{ src: string; tgt: string }>;
+}
+
 /**
- * Merges patch units into ShWvData, propagates translations, saves project.json and updates editor files.
+ * Normalizes legacy array patches, { units, terms } patches, and full project.json objects.
  */
-export async function mergePatchUnits(root: string, patchUnits: Array<Partial<ShWvUnit> & { idx: number }>): Promise<number[]> {
+export function extractPatchPayload(parsed: any): ExtractedPatchPayload | null {
+    if (!parsed) return null;
+    if (Array.isArray(parsed)) {
+        return { units: parsed, terms: [] };
+    }
+    if (typeof parsed === 'object') {
+        if (parsed.body && (Array.isArray(parsed.body.units) || Array.isArray(parsed.body.terms))) {
+            return {
+                units: Array.isArray(parsed.body.units) ? parsed.body.units : [],
+                terms: Array.isArray(parsed.body.terms) ? parsed.body.terms : []
+            };
+        }
+        if (Array.isArray(parsed.units) || Array.isArray(parsed.terms)) {
+            return {
+                units: Array.isArray(parsed.units) ? parsed.units : [],
+                terms: Array.isArray(parsed.terms) ? parsed.terms : []
+            };
+        }
+    }
+    return null;
+}
+
+/**
+ * Merges patch units and terms into ShWvData, propagates translations, saves project.json and updates editor files.
+ */
+export async function mergePatchData(root: string, rawPatch: any): Promise<{ updatedUnits: number[]; addedTerms: number }> {
+    const extracted = extractPatchPayload(rawPatch);
+    if (!extracted) {
+        return { updatedUnits: [], addedTerms: 0 };
+    }
+
     const data = globalShWvData;
     if (!data.meta || !data.body || data.body.units.length === 0) {
         data.load(root);
@@ -981,7 +1042,7 @@ export async function mergePatchUnits(root: string, patchUnits: Array<Partial<Sh
     }
 
     const updatedIndices: number[] = [];
-    for (const patch of patchUnits) {
+    for (const patch of extracted.units) {
         const targetUnit = unitMap.get(patch.idx);
         if (targetUnit) {
             let changed = false;
@@ -1001,20 +1062,53 @@ export async function mergePatchUnits(root: string, patchUnits: Array<Partial<Sh
                 targetUnit.note = patch.note;
                 changed = true;
             }
+            if (patch.memo !== undefined && patch.memo !== targetUnit.memo) {
+                targetUnit.memo = patch.memo;
+                changed = true;
+            }
             if (changed) {
                 updatedIndices.push(patch.idx);
             }
         }
     }
 
-    if (updatedIndices.length > 0) {
+    // Merge terms (union: only add pairs not already present in parent body.terms)
+    let addedTermsCount = 0;
+    if (extracted.terms.length > 0) {
+        const existingSet = new Set((data.body.terms || []).map(t => `${t.src}\0${t.tgt}`));
+        const newTerms: Array<{ src: string; tgt: string }> = [];
+        for (const t of extracted.terms) {
+            const src = typeof t?.src === 'string' ? t.src.trim() : '';
+            const tgt = typeof t?.tgt === 'string' ? t.tgt.trim() : '';
+            if (!src || !tgt) continue;
+            const key = `${src}\0${tgt}`;
+            if (!existingSet.has(key)) {
+                existingSet.add(key);
+                newTerms.push({ src, tgt });
+            }
+        }
+        if (newTerms.length > 0) {
+            data.applyTermChanges({ added: newTerms, updated: [], deleted: [] });
+            addedTermsCount = newTerms.length;
+        }
+    }
+
+    if (updatedIndices.length > 0 || addedTermsCount > 0) {
         data.propagateAllTranslations();
         data.save(root);
         await data.writeShwv(root);
         globalDirector.initializeFromState();
     }
 
-    return updatedIndices;
+    return { updatedUnits: updatedIndices, addedTerms: addedTermsCount };
+}
+
+/**
+ * Legacy wrapper: Merges patch units into ShWvData.
+ */
+export async function mergePatchUnits(root: string, patchUnits: Array<Partial<ShWvUnit> & { idx: number }>): Promise<number[]> {
+    const res = await mergePatchData(root, patchUnits);
+    return res.updatedUnits;
 }
 
 export interface ScopedAssignment {

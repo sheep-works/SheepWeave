@@ -19,7 +19,7 @@ import { initShortcuts } from './features/shortcuts';
 import { TbCompletionProvider, PhraseCompletionProvider } from './features/intellisense';
 import { globalShWvData, globalDirector } from './store';
 import { findProjectRoot } from './util';
-import { exportScopedPatch, mergePatchUnits } from './services/fileOps';
+import { exportScopedPatch, mergePatchUnits, mergePatchData, extractPatchPayload } from './services/fileOps';
 import { createPublicApi, SheepWeavePublicApi, ActiveUnitChangeEvent } from './api';
 
 export type { SheepWeavePublicApi, ActiveUnitChangeEvent };
@@ -133,13 +133,14 @@ export function activate(context: vscode.ExtensionContext): SheepWeavePublicApi 
                     try {
                         const fs = require('fs');
                         const content = fs.readFileSync(uri[0].fsPath, 'utf-8');
-                        const patchUnits = JSON.parse(content);
-                        if (Array.isArray(patchUnits)) {
-                            const updated = await mergePatchUnits(root, patchUnits);
+                        const parsed = JSON.parse(content);
+                        if (extractPatchPayload(parsed)) {
+                            const res = await mergePatchData(root, parsed);
                             vscode.window.visibleTextEditors.forEach(editor => {
                                 renderConfirmedDecorations(editor);
+                                renderTermDecorations(editor);
                             });
-                            vscode.window.showInformationMessage(`パッチをマージしました (${updated.length} 件更新)`);
+                            vscode.window.showInformationMessage(`パッチをマージしました (セグメント: ${res.updatedUnits.length} 件更新, 用語: ${res.addedTerms} 件追加)`);
                         }
                     } catch (e: any) {
                         vscode.window.showErrorMessage(`パッチマージエラー: ${e.message || e}`);

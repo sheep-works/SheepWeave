@@ -93,7 +93,7 @@ import {
   MatchDecorator,
   ViewPlugin
 } from '@codemirror/view';
-import { EditorState, Transaction, Compartment, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, Transaction, Compartment, RangeSetBuilder, Annotation } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 
 const props = withDefaults(defineProps<{
@@ -128,6 +128,7 @@ let isSyncingScroll = false;
 // Compartments for dynamic search highlighting
 const srcHighlightCompartment = new Compartment();
 const tgtHighlightCompartment = new Compartment();
+const externalUpdateAnnotation = Annotation.define<boolean>();
 
 // 行数計算
 const sourceLineCount = computed(() => {
@@ -375,7 +376,7 @@ const customEditorTheme = EditorView.theme({
 
 // 行数ガード：行数が変わるトランザクションを即座に破棄（Skip）するフィルター
 const lineCountGuardFilter = EditorState.transactionFilter.of((tr: Transaction) => {
-  if (props.allowNewline || !tr.docChanged) return tr;
+  if (props.allowNewline || !tr.docChanged || tr.annotation(externalUpdateAnnotation)) return tr;
   
   // 変更後の行数と変更前の行数を比較
   if (tr.newDoc.lines !== tr.startState.doc.lines) {
@@ -480,7 +481,7 @@ onMounted(() => {
       EditorView.editable.of(!props.readOnlyTarget),
       EditorState.readOnly.of(props.readOnlyTarget),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) {
+        if (update.docChanged && !update.transactions.some(tr => tr.annotation(externalUpdateAnnotation))) {
           isInternalTargetUpdate = true;
           const newVal = update.state.doc.toString();
           emit('update:targetText', newVal);
@@ -525,7 +526,8 @@ watch(() => props.targetText, (newVal) => {
     const currentDoc = targetView.state.doc.toString();
     if (newVal !== currentDoc) {
       targetView.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: newVal || '' }
+        changes: { from: 0, to: currentDoc.length, insert: newVal || '' },
+        annotations: externalUpdateAnnotation.of(true)
       });
     }
   }
