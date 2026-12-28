@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 
 import { ShuttleSearch } from './ShuttleSearch';
+import { parseTbJsonlContent, parseTmJsonlContent } from '../../utils/refJsonl';
 
 // Helper to read text files with encoding detection (UTF-8 / UTF-16LE)
 function readTextFile(p: string): string {
@@ -104,7 +105,7 @@ export class SheepDirector {
     public updateTargetOnly(idx: number, text: string) {
         const unit = this.getUnitByIdx(idx);
         if (unit) {
-            unit.tgt = fromEditorText(text);
+            this.state.syncEditorTextToUnit(unit, text);
         }
     }
 
@@ -218,9 +219,36 @@ export class SheepDirector {
         const tmDir = path.join(rootPath, 'Working', '01_REF', 'TM');
         if (fs.existsSync(tmDir)) {
             const files = fs.readdirSync(tmDir).filter(f => fs.statSync(path.join(tmDir, f)).isFile());
-            if (files.length > 0) {
+            const jsonlFiles = files.filter(f => f.toLowerCase().endsWith('.jsonl'));
+            const otherFiles = files.filter(f => !f.toLowerCase().endsWith('.jsonl'));
+
+            const jsonlUnitsToIndex: any[] = [];
+            for (const f of jsonlFiles) {
+                try {
+                    const p = path.join(tmDir, f);
+                    const entries = parseTmJsonlContent(readTextFile(p), f);
+                    const fileCounts = new Map<string, number>();
+                    for (const entry of entries) {
+                        const id = this.tmData.length;
+                        const fileLabel = entry.file || f;
+                        this.tmData.push({ id, src: entry.src, tgt: entry.tgt, file: fileLabel });
+                        jsonlUnitsToIndex.push({ idx: id + 1, src: entry.src, tgt: entry.tgt });
+                        fileCounts.set(fileLabel, (fileCounts.get(fileLabel) || 0) + 1);
+                    }
+                    for (const [name, count] of fileCounts.entries()) {
+                        this.concordanceFiles.push({ name, type: 'TM', count });
+                    }
+                } catch (e) {
+                    console.error('Failed to parse JSONL TM for concordance:', f, e);
+                }
+            }
+            if (jsonlUnitsToIndex.length > 0) {
+                this.concordance.indexUnits(jsonlUnitsToIndex);
+            }
+
+            if (otherFiles.length > 0) {
                 const shuttleTm = new SheepShuttle();
-                const tmFilesInfo = files.map(f => {
+                const tmFilesInfo = otherFiles.map(f => {
                     const p = path.join(tmDir, f);
                     const ext = p.split('.').pop()?.toLowerCase() || '';
                     const isBinary = ['xlsx', 'docx'].includes(ext);
@@ -234,8 +262,8 @@ export class SheepDirector {
                 if (parsedTm) {
                     this.concordance.indexUnits(parsedTm.body.units);
                     parsedTm.body.units.forEach((u: any, i: number) => {
-                        const info = parsedTm.meta.files.find((f: any) => i >= f.start && i <= f.end);
-                        const tmEntry = { id: i, src: u.src, tgt: u.tgt || "", file: info?.name || 'TM' };
+                        const info = parsedTm.meta.files.find((f: any) => u.idx >= f.start && u.idx <= f.end);
+                        const tmEntry = { id: this.tmData.length, src: u.src, tgt: u.tgt || "", file: info?.name || 'TM' };
                         this.tmData.push(tmEntry);
                     });
                     if (parsedTm.meta?.files) {
@@ -251,9 +279,32 @@ export class SheepDirector {
         const tbDir = path.join(rootPath, 'Working', '01_REF', 'TB');
         if (fs.existsSync(tbDir)) {
             const files = fs.readdirSync(tbDir).filter(f => fs.statSync(path.join(tbDir, f)).isFile());
-            if (files.length > 0) {
+            const jsonlFiles = files.filter(f => f.toLowerCase().endsWith('.jsonl'));
+            const otherFiles = files.filter(f => !f.toLowerCase().endsWith('.jsonl'));
+
+            for (const f of jsonlFiles) {
+                try {
+                    const p = path.join(tbDir, f);
+                    const entries = parseTbJsonlContent(readTextFile(p), f);
+                    const fileCounts = new Map<string, number>();
+                    for (const entry of entries) {
+                        const fileLabel = entry.file || f;
+                        for (const t of entry.tgts) {
+                            this.tbData.push({ src: entry.src, tgt: t, file: fileLabel });
+                            fileCounts.set(fileLabel, (fileCounts.get(fileLabel) || 0) + 1);
+                        }
+                    }
+                    for (const [name, count] of fileCounts.entries()) {
+                        this.concordanceFiles.push({ name, type: 'TB', count });
+                    }
+                } catch (e) {
+                    console.error('Failed to parse JSONL TB for concordance:', f, e);
+                }
+            }
+
+            if (otherFiles.length > 0) {
                 const shuttleTb = new SheepShuttle();
-                const tbFilesInfo = files.map(f => {
+                const tbFilesInfo = otherFiles.map(f => {
                     const p = path.join(tbDir, f);
                     const ext = p.split('.').pop()?.toLowerCase() || '';
                     const isBinary = ['xlsx', 'docx'].includes(ext);
@@ -265,8 +316,8 @@ export class SheepDirector {
                 const parsedTb = shuttleTb.data;
 
                 if (parsedTb) {
-                    parsedTb.body.units.forEach((u: any, i: number) => {
-                        const info = parsedTb.meta.files.find((f: any) => i >= f.start && i <= f.end);
+                    parsedTb.body.units.forEach((u: any) => {
+                        const info = parsedTb.meta.files.find((f: any) => u.idx >= f.start && u.idx <= f.end);
                         this.tbData.push({ src: u.src, tgt: u.tgt || "", file: info?.name || 'TB' });
                     });
                     if (parsedTb.meta?.files) {

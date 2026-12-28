@@ -308,6 +308,14 @@ watch(() => props.config, (newVal) => {
                   </a-dropdown>
                 </a-space>
               </a-list-item>
+              <a-list-item>
+                <a-space>
+                  <a-typography-text>{{ i18nStore.getText('flowTab', 'openBatchToolsDesc') || '⚡ TM（翻訳メモリ）の一括適用・一括処理' }}</a-typography-text>
+                  <a-button type="outline" @click="$emit('FlowCommand', 'navigate-tools-subtab', { subTab: 'batch' })">
+                    {{ i18nStore.getText('flowTab', 'openBatchToolsBtn') || 'ツール ＞ 一括処理を開く ➔' }}
+                  </a-button>
+                </a-space>
+              </a-list-item>
             </a-list>
           </a-card>
         </div>

@@ -3,7 +3,7 @@ import { ref, onMounted, computed } from 'vue'
 import { Message } from '@arco-design/web-vue';
 import { useShWvStore } from '../store/shwv';
 import { useI18nStore } from '../store/i18n';
-import { IconInfoCircle, IconSettings, IconFolder, IconHistory, IconUndo, IconSave } from '@arco-design/web-vue/es/icon';
+import { IconInfoCircle, IconSettings, IconFolder, IconHistory, IconUndo, IconSave, IconSync } from '@arco-design/web-vue/es/icon';
 
 const emit = defineEmits<{
     (e: 'InfoCommand', command: string, payload?: any): void
@@ -80,12 +80,21 @@ const copyStore = () => {
     });
 };
 
+const statsStartLine = ref<number | undefined>(undefined);
+const statsEndLine = ref<number | undefined>(undefined);
+const statsAppliedRange = ref<{ start: number, end: number, isFull: boolean } | null>(null);
+
 const stats = ref<{
     none: { src: number, tgt: number, count: number },
     confirmed: { src: number, tgt: number, count: number },
     proofed: { src: number, tgt: number, count: number },
     total: { src: number, tgt: number, count: number }
 } | null>(null);
+
+function clearStatsRange() {
+    statsStartLine.value = undefined;
+    statsEndLine.value = undefined;
+}
 
 function calculateStats() {
     const s = {
@@ -95,7 +104,22 @@ function calculateStats() {
         total: { src: 0, tgt: 0, count: 0 }
     };
 
-    shwvStore.units.forEach(u => {
+    const totalCount = shwvStore.units.length;
+    if (totalCount === 0) {
+        statsAppliedRange.value = null;
+        stats.value = s;
+        return;
+    }
+
+    const rawStart = statsStartLine.value ?? 1;
+    const rawEnd = statsEndLine.value ?? totalCount;
+    const from = Math.max(1, Math.min(rawStart, rawEnd));
+    const to = Math.min(totalCount, Math.max(rawStart, rawEnd));
+
+    shwvStore.units.forEach((u, index) => {
+        const lineNum = index + 1;
+        if (lineNum < from || lineNum > to) return;
+
         const cleanSrc = (u.src || "").replace(/\{@\d+\}/g, "");
         const cleanTgt = (u.tgt || u.pre || "").replace(/\{@\d+\}/g, "");
         const srcLen = cleanSrc.length;
@@ -120,6 +144,11 @@ function calculateStats() {
         }
     });
 
+    statsAppliedRange.value = {
+        start: from,
+        end: to,
+        isFull: from === 1 && to === totalCount
+    };
     stats.value = s;
 }
 </script>
@@ -224,7 +253,47 @@ function calculateStats() {
                         <template #extra>
                             <a-button type="primary" size="mini" @click="calculateStats">{{ i18nStore.getText('infoTab', 'recalculateBtn') || 'Recalculate' }}</a-button>
                         </template>
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; flex-wrap: wrap;">
+                            <span style="font-size: 13px; color: var(--vscode-foreground);">
+                                {{ i18nStore.getText('infoTab', 'statsRangeLabel') || '集計範囲 (行番号)' }}:
+                            </span>
+                            <div style="display: flex; align-items: center; gap: 6px;">
+                                <a-input-number
+                                    v-model="statsStartLine"
+                                    :min="1"
+                                    :max="shwvStore.units.length || undefined"
+                                    placeholder="1"
+                                    size="small"
+                                    style="width: 85px;"
+                                />
+                                <span style="color: var(--vscode-descriptionForeground, #888); font-size: 12px;">〜</span>
+                                <a-input-number
+                                    v-model="statsEndLine"
+                                    :min="1"
+                                    :max="shwvStore.units.length || undefined"
+                                    :placeholder="shwvStore.units.length ? String(shwvStore.units.length) : '末尾'"
+                                    size="small"
+                                    style="width: 85px;"
+                                />
+                                <a-button
+                                    v-if="statsStartLine !== undefined || statsEndLine !== undefined"
+                                    type="text"
+                                    size="mini"
+                                    @click="clearStatsRange"
+                                    :title="i18nStore.getText('infoTab', 'resetStatsRangeTooltip') || '全範囲にリセット'"
+                                    style="padding: 0 4px;"
+                                >
+                                    <template #icon><icon-sync /></template>
+                                </a-button>
+                            </div>
+                        </div>
                         <div v-if="stats">
+                            <div v-if="statsAppliedRange" style="margin-bottom: 8px; font-size: 12px; color: var(--vscode-descriptionForeground, #888);">
+                                {{ statsAppliedRange.isFull
+                                    ? (i18nStore.getText('infoTab', 'statsAppliedAll', { start: statsAppliedRange.start, end: statsAppliedRange.end }) || `集計対象: 全範囲 (Line ${statsAppliedRange.start} - ${statsAppliedRange.end})`)
+                                    : (i18nStore.getText('infoTab', 'statsAppliedRange', { start: statsAppliedRange.start, end: statsAppliedRange.end }) || `集計対象: Line ${statsAppliedRange.start} - ${statsAppliedRange.end}`)
+                                }}
+                            </div>
                             <a-descriptions :column="1" bordered>
                                 <a-descriptions-item label="Total">
                                     {{ stats.total.count }} segments (SRC: {{ stats.total.src }} | TGT: {{ stats.total.tgt }})

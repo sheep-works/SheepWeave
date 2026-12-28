@@ -55,6 +55,8 @@ export const useI18nStore = defineStore('i18n', {
                 reanalyzeRefSub: { en: "Re-scan Working/01_REF and update match rates", ja: "Working/01_REF のTM/TBを再スキャンし一致率を更新", zh: "重新扫描 Working/01_REF 的TM/TB并更新匹配率" },
                 addConcordanceRefTitle: { en: "Rebuild Concordance Index (REF)", ja: "コンコーダンスの再構築（01_REF）", zh: "重建语境检索索引 (REF)" },
                 addConcordanceRefSub: { en: "Load TM/TB in Working/01_REF to Concordance (no project re-analysis)", ja: "Working/01_REF のTM/TBをコンコーダンスに反映（再分析は行いません）", zh: "将 Working/01_REF 中的TM/TB加载到语境检索（不重新分析项目）" },
+                openBatchToolsDesc: { en: "⚡ Bulk apply Translation Memory (TM) & batch tools", ja: "⚡ TM（翻訳メモリ）の一括適用・一括処理", zh: "⚡ 批量应用翻译记忆（TM）与批处理" },
+                openBatchToolsBtn: { en: "Open Tools > Batch ➔", ja: "ツール ＞ 一括処理を開く ➔", zh: "打开 工具 ＞ 批处理 ➔" },
                 completeTitle: { en: 'COMPLETE', ja: "完了", zh: "完成" },
                 exportPatchTitle: { en: "EXPORT PATCH", ja: "パッチ出力", zh: "导出补丁" },
                 exportPatchDesc: { en: "📦 Export scoped translation units as a patch file (JSON)", ja: "📦 担当範囲の翻訳ユニットをパッチファイル（JSON）として出力", zh: "📦 将当前范围的翻译分句导出为补丁文件（JSON）" },
@@ -261,7 +263,10 @@ export const useI18nStore = defineStore('i18n', {
                 resetCardTitle: { en: "Reset LLM Translation Memory", ja: "LLM 翻訳メモリの一括削除", zh: "批量删除 LLM 翻译记忆" },
                 resetDescription: { en: "Bulk remove all LLM-originated translation memory entries (file: 'LLM') from project segments.", ja: "プロジェクト内の各文に保持されている LLM 起源の翻訳メモリ候補 (file: 'LLM') を一括で削除します。", zh: "批量删除项目分句中保留的所有源自 LLM 的翻译记忆候选（file: 'LLM'）。" },
                 resetBtn: { en: "Clear LLM TMs", ja: "LLM 翻訳メモリを一括削除", zh: "一括删除 LLM 翻译记忆" },
-                resetConfirmTitle: { en: "Are you sure you want to delete all LLM translation memories?", ja: "本当に LLM 翻訳メモリを一括削除しますか？", zh: "确定要批量删除所有 LLM 翻译记忆吗？" }
+                resetConfirmTitle: { en: "Are you sure you want to delete all LLM translation memories?", ja: "本当に LLM 翻訳メモリを一括削除しますか？", zh: "确定要批量删除所有 LLM 翻译记忆吗？" },
+                agentRulesCardTitle: { en: "AI Agent Skills & Rules", ja: "AI エージェント用スキル・ルール配置", zh: "AI 智能体技能与规则配置" },
+                agentRulesDescription: { en: "Deploy or update AI assistant rule files (SHEEPWEAVE_RULES.md, .cursorrules, etc.) in the project root, useful when starting from project.json.", ja: "project.json から開始した場合などに、AI エージェント用ルール（SHEEPWEAVE_RULES.md、.cursorrules 等）をプロジェクトルートへ配置・更新します。", zh: "在从 project.json 启动项目等情况下，将 AI 助手规则文件（SHEEPWEAVE_RULES.md、.cursorrules 等）部署或更新至项目根目录。" },
+                setupAgentRulesBtn: { en: "Deploy AI Agent Rules", ja: "LLM用スキルを配置", zh: "部署 LLM 技能规则" }
             },
             infoTab: {
                 title: { en: "Project Info", ja: "プロジェクト情報", zh: "项目信息" },
@@ -297,7 +302,11 @@ export const useI18nStore = defineStore('i18n', {
                 restoreConfirmTitle: { en: "Restore this backup?", ja: "このバックアップから復元しますか？", zh: "确定从此备份还原吗？" },
                 restoreConfirmContent: { en: "Current Target.shwvt and project.json will be overwritten with this snapshot.", ja: "現在の Target.shwvt と project.json がこのスナップショットの内容で上書きされます。", zh: "当前的 Target.shwvt 和 project.json 将被此快照的内容覆盖。" },
                 backupCreatedSuccess: { en: "Backup created successfully!", ja: "バックアップを作成しました！", zh: "备份创建成功！" },
-                backupRestoredSuccess: { en: "Project restored successfully from backup!", ja: "バックアップからプロジェクトを復元しました！", zh: "项目已成功从备份还原！" }
+                backupRestoredSuccess: { en: "Project restored successfully from backup!", ja: "バックアップからプロジェクトを復元しました！", zh: "项目已成功从备份还原！" },
+                statsRangeLabel: { en: "Line Range (1-based)", ja: "集計範囲 (行番号)", zh: "统计范围 (行号)" },
+                resetStatsRangeTooltip: { en: "Reset to full range", ja: "全範囲にリセット", zh: "重置为全范围" },
+                statsAppliedAll: { en: "Scope: All (Line {start} - {end})", ja: "集計対象: 全範囲 (Line {start} - {end})", zh: "统计范围: 全文 (Line {start} - {end})" },
+                statsAppliedRange: { en: "Scope: Line {start} - {end}", ja: "集計対象: Line {start} - {end}", zh: "统计范围: Line {start} - {end}" }
             },
             toolsTab: {
                 title: { en: "Tools", ja: "ツール", zh: "工具" },
@@ -355,7 +364,29 @@ export const useI18nStore = defineStore('i18n', {
                     ja: "Working/01_REF/auto_replace_log.jsonl に記録された置換ルールを現在の翻訳対象（tgt）へ一括適用します。",
                     zh: "将 Working/01_REF/auto_replace_log.jsonl 中记录的替换规则按顺序批量应用于当前译文（tgt）。"
                 },
-                autoReplaceBtn: { en: "Apply Auto Replace Log", ja: "自動置換ログを適用", zh: "应用自动替换日志" }
+                autoReplaceBtn: { en: "Apply Auto Replace Log", ja: "自動置換ログを適用", zh: "应用自动替换日志" },
+                termsSubtab: { en: "Terms", ja: "用語管理", zh: "术语管理" },
+                gitSubtab: { en: "Git History", ja: "Git管理", zh: "Git管理" },
+                gitTitle: { en: "Working JSONL Export & Git Snapshot", ja: "作業中 JSONL 出力 ＆ Git スナップショット管理", zh: "作业中 JSONL 导出与 Git 快照管理" },
+                gitHelp: {
+                    en: "Export project.json units (idx, src, tgt, pre, note, memo) to Working/99_MANAGE/working.jsonl and record translation revision intent via an isolated Git repository (99_MANAGE/.git).",
+                    ja: "project.json の units（idx, src, tgt, pre, note, memo）を Working/99_MANAGE/working.jsonl に出力し、閉じた Git リポジトリ（99_MANAGE/.git）で修正意図と差分履歴を記録します。",
+                    zh: "将 project.json 的 units（idx, src, tgt, pre, note, memo）导出至 Working/99_MANAGE/working.jsonl，并通过独立的 Git 仓库（99_MANAGE/.git）记录修改意图与差异历史。"
+                },
+                gitStageDiffBtn: { en: "1. Export JSONL & Show Git Diff", ja: "1. JSONL出力 ＆ Git差分を表示 (git add / diff)", zh: "1. 导出 JSONL 并查看 Git 差异" },
+                gitExportOnlyBtn: { en: "Export working.jsonl Only", ja: "working.jsonl のみ出力", zh: "仅导出 working.jsonl" },
+                gitCommitBtn: { en: "Commit", ja: "Commit 実行", zh: "执行 Commit" },
+                batchSubtab: { en: "Batch", ja: "一括処理", zh: "批处理" },
+                bulkTmTitle: { en: "Bulk Apply Translation Memory (TM)", ja: "TM（翻訳メモリ）の一括適用", zh: "批量应用翻译记忆（TM）" },
+                bulkTmHelp: {
+                    en: "Saves and temporarily closes Target.shwvt, pastes the top matching TM candidate (above threshold, excluding LLM entries) into pre, and regenerates Target.shwvt (creates an automatic backup beforehand).",
+                    ja: "開いている Target.shwvt を保存して一旦閉じ、各セグメントの ref.tms（LLM候補を除く）から閾値以上の最上位TM訳文を下訳（pre）へ一括ペーストした上で Target.shwvt を再生成します（実行直前に自動バックアップが作成されます）。",
+                    zh: "保存并暂时关闭 Target.shwvt，从各分句的 ref.tms（排除 LLM 候选）中将高于阈值的最佳 TM 译文批量填入下译（pre），并重新生成 Target.shwvt（执行前自动创建备份）。"
+                },
+                bulkTmThresholdLabel: { en: "Similarity Threshold", ja: "適用する類似度の閾値", zh: "应用的相似度阈值" },
+                bulkTmProtectLabel: { en: "Protect existing translations & confirmed lines (apply to untouched lines only)", ja: "既存の訳文・確定行を保護する（未着手の行のみに適用）", zh: "保护现有译文与已确认行（仅应用于未着手行）" },
+                bulkTmAutoConfirm100Label: { en: "Auto-confirm 100% matched segments (advance workflow status)", ja: "100% 一致のセグメントはステータスを進めて確定状態にする", zh: "自动确认 100% 匹配的分句（推进确认状态）" },
+                bulkTmRunBtn: { en: "Bulk Apply TM & Regenerate Target.shwvt", ja: "TMを一括適用して Target.shwvt を再生成", zh: "批量应用 TM 并重新生成 Target.shwvt" }
             },
             settingsTab: {
                 title: { en: "Settings", ja: "設定", zh: "设置" },

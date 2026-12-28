@@ -94,6 +94,7 @@ Webview の `App.vue` (`handleCommand` 等) から `vscode.postMessage({ type, p
 | `export-prompt` | `{ promptContent }` | プロンプト定義をファイルへ保存 |
 | `import-prompt` | なし | 保存されたプロンプト定義をインポート |
 | `scan-prompt-files` | なし | `prompts/` フォルダ内のプロンプトファイルをスキャン |
+| `setup-agent-rules` | なし | `SHEEPWEAVE_RULES.md` 等の AI エージェント用ルールファイルを配置・更新 |
 
 ### E. バックアップ・設定 (`ToolsTab.vue` / `CoreHandler`)
 
@@ -104,6 +105,12 @@ Webview の `App.vue` (`handleCommand` 等) から `vscode.postMessage({ type, p
 | `restore-backup` | `{ backupName: string }` | 指定バックアップからプロジェクト状態を復元 |
 | `open-backup-folder` | なし | バックアップフォルダを OS のファイラーで開く |
 | `scan-filter-files` | なし | `filters/` フォルダ内の Okapi `.fprm` フィルタを一覧取得 |
+| `apply-term-changes` | `{ added, updated, deleted }` | `project.json` の `body.terms` への用語追加・変更・削除と `unit.ref.tb` への差分反映 |
+| `git-status` | なし | `Working/99_MANAGE/.git` の初期化状態と直近のコミット履歴を取得 |
+| `export-working-jsonl` | なし | `Working/99_MANAGE/working.jsonl` のみを単体出力（Git操作なし） |
+| `git-stage-diff` | なし | 未初期化なら `git init` し、`working.jsonl` 出力・`git add`・`git diff --cached` 取得を実行 |
+| `git-commit` | `{ message: string }` | ステージング済みの `working.jsonl` を指定メッセージでコミット |
+| `apply-bulk-tm` | `{ minRatio: number, protectExisting: boolean, autoConfirm100: boolean }` | `Target.shwvt` を保存・クローズ＆自動バックアップ後、閾値以上の TM（LLM除外）を `pre` に一括適用（必要に応じ 100% 行を自動確定）し `Target.shwvt` を再生成・再オープン |
 
 ### F. データ管理・外部出力 (`ToolsTab.vue` / `AdminHandler`)
 
@@ -130,6 +137,7 @@ Extension から `panel.webview.postMessage({ type, data })` で送信され、W
 | `CONFIG_LOADED` | `App.vue` (`config`) | VS Code の設定値（フォントサイズ、デフォルト言語、UIテーマ等） |
 | `SHWV_DATA_LOADED` | `shwvStore` | プロジェクト全体のデータ（`define`, `meta`, `body.units`, `body.terms`, `projectInfo`） |
 | `UNITS_UPDATED` | `shwvStore` | 更新されたセグメントの差分配列（`units: ShWvUnit[]`） |
+| `TERMS_UPDATED` | `shwvStore` | 更新された `body.terms`（進行中の用語）一覧（`terms: { src, tgt }[]`） |
 | `CURSOR_MOVED` | `shwvStore` | `{ line: number, text: string }` エディタの選択行に連動してUIを自動スクロール・選択 |
 | `SET_LOADING` | `App.vue` (`loading`) | `boolean` (ローディングスピナーの表示 / 非表示) |
 | `SELECT_TAB` | `App.vue` (`activeTab`) | `'flow'` \| `'translate'` \| `'search'` \| `'bypass'` \| `'tools'` \| `'llm'` \| `'information'` \| `'settings'` |
@@ -143,6 +151,12 @@ Extension から `panel.webview.postMessage({ type, data })` で送信され、W
 | `LLM_CHAT_RESPONSE` / `ERROR`| `LlmTab.vue` | LLM チャットの返答またはエラー情報 |
 | `LLM_BATCH_LOG` / `PROGRESS` | `LlmTab.vue` | バッチ翻訳の進捗率・ログ文字列 |
 | `LLM_BATCH_DONE` / `ERROR` | `LlmTab.vue` | バッチ翻訳の完了通知（結果ユニット一覧）またはエラー |
+| `GIT_STATUS_LOADED` | `GitSnapshotView.vue` | `99_MANAGE/.git` の初期化フラグおよび直近コミット一覧 |
+| `GIT_WORKING_EXPORTED` | `GitSnapshotView.vue` | `working.jsonl` 単体出力完了通知（`jsonlPath`, `unitCount`） |
+| `GIT_DIFF_READY` | `GitSnapshotView.vue` | `git add` 後の `git diff --cached` テキスト・追加/削除行数・初回フラグ |
+| `GIT_COMMIT_SUCCESS` | `GitSnapshotView.vue` | コミット完了通知（`hash`, `message`, 最新 `recentCommits`） |
+| `GIT_OPERATION_ERROR` | `GitSnapshotView.vue` | Git 操作失敗時のエラーメッセージ |
+| `BULK_TM_APPLIED` | `BatchProcessView.vue` | TM一括適用の集計結果（`appliedPreCount`, `autoConfirmedCount`, `skippedProtectedCount`, `noMatchCount`, `totalScopedCount`） |
 
 ---
 

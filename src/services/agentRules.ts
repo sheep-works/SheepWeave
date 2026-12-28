@@ -25,15 +25,15 @@ AI assistants, agents, and LLMs operating within this project MUST adhere strict
 
 ### Key Files
 - \`Working/04_SHWV/Target.shwvt\`:
-  - Contains translated target text. Each line \`N\` (1-indexed) corresponds to segment \`idx = N - 1\` (0-indexed).
+  - Contains translated target text. Each line \`n\` (1-indexed) corresponds to segment \`idx === n\` (1-indexed).
   - **DO NOT EDIT DIRECTLY.**
 - \`Working/04_SHWV/Source.shwvs\`:
-  - Contains source text. Line \`N\` corresponds to line \`N\` of \`Target.shwvt\`.
+  - Contains source text. Line \`n\` corresponds to line \`n\` of \`Target.shwvt\`.
 - \`project.json\`:
-  - The single source of truth for the project. Schema format (\`SHWV_DATA\` v1.3):
+  - The single source of truth for the project. Schema format (\`SHWV_DATA\` v1.5):
     \`\`\`json
     {
-      "define": { "name": "SHWV_DATA", "version": "1.3" },
+      "define": { "name": "SHWV_DATA", "version": "1.5" },
       "meta": {
         "sourceLang": "en-US",
         "targetLang": "ja-JP",
@@ -42,11 +42,12 @@ AI assistants, agents, and LLMs operating within this project MUST adhere strict
       "body": {
         "units": [
           {
-            "idx": 0,          // 0-based index (corresponds to line 1 in .shwvs / .shwvt)
+            "idx": 1,          // 1-based index (corresponds to line 1 in .shwvs / .shwvt)
             "src": "...",      // Source text
-            "tgt": "...",      // Target text
+            "tgt": "...",      // Current target text
             "pre": "...",      // Previous target/MT draft
-            "note": "..."      // Segment notes/context
+            "note": "...",     // Segment notes/context from source
+            "memo": "..."      // User-defined memo (optional)
           }
         ]
       }
@@ -56,20 +57,50 @@ AI assistants, agents, and LLMs operating within this project MUST adhere strict
   - \`TM/\`: Translation Memory files
   - \`TB/\`: Termbase / glossary files
   - \`phrase.jsonl\`: Auto-completion and phrase snippets
+- \`Working/99_MANAGE/\`:
+  - \`working.jsonl\`: Lightweight 1-line-per-unit snapshot (\`{ idx, src, tgt, pre, note, memo }\`) exported from \`project.json\`.
+  - \`.git/\`: Isolated Git repository tracking \`working.jsonl\` commits and revision intent. When the user asks to inspect translation revision history, commit intent, or missed propagation impacts, run \`git -C Working/99_MANAGE log -p\` (read-only).
 
 ---
 
-## 📝 3. RECOMMENDED OUTPUT FORMAT
+## 🔍 3. IDENTIFYING TARGET SEGMENTS & CONTEXT
 
-When proposing translations or corrections, present them with line numbers so the translator can easily identify and copy them:
+When the user sends text from \`Working/04_SHWV/Target.shwvt\`, inspect the corresponding segment according to the request (translation, proofreading, nuance explanation, origin/background check, etc.). **Unless the user explicitly provides or requests additional context, do NOT automatically search other lines or units to supplement context.**
 
-| Line (1-based) | Source (原文) | Suggested Target (提案訳) | Notes / Rationale (備考・意図) |
+1. **Locate the line number:** Identify the 1-based line number \`n\` in \`Working/04_SHWV/Target.shwvt\`. Use the provided line number if given; otherwise, match the text in \`Target.shwvt\`.
+2. **Map to \`project.json\`:** For 1-based line \`n\` in \`Target.shwvt\`, reference \`body.units[n - 1]\` in \`project.json\` and verify that its \`idx === n\`:
+   \`\`\`text
+   Target.shwvt line n
+       -> project.json body.units[n - 1]
+       -> entry.idx === n
+   \`\`\`
+   **NEVER map segments using physical line numbers in the \`project.json\` file.** Always use the \`body.units\` array position and \`idx\`.
+3. **Inspect segment fields:** Check \`src\` (source), \`tgt\` (current target), \`pre\` (previous target/draft), \`note\` (notes/context), and \`memo\` (user memo, if present). Cross-check \`Working/04_SHWV/Source.shwvs\` at line \`n\` when needed.
+4. **Multi-line input:** Map each line individually and preserve the exact line count and order, including blank lines.
+5. **Ambiguity or mismatch:** If unnumbered text matches multiple lines, only partially matches, or \`entry.idx !== n\` (e.g., when scope filtering is active), **do NOT guess** — ask the user to confirm the target line number.
+
+---
+
+## 💬 4. RESPONSE GUIDELINES BY REQUEST TYPE
+
+- **Translation / Proofreading:** Base proposals on \`src\`, \`tgt\`, \`pre\`, \`note\` (and \`memo\`). When proposing changes, include the 1-based line number and rationale.
+- **Nuance Questions:** Go beyond literal translation. Explain whether the expression reads as a genuine question, rhetorical question, sarcasm, joke, etc. Cite the unit's \`src\`, \`tgt\`, \`pre\`, and \`note\` as evidence. If ambiguous, present multiple interpretations with their likelihood/confidence. Never determine intent solely from punctuation (such as \`?\`), and clearly state the limitation if surrounding dialogue or situation is needed.
+- **Origin / Background Questions:** Check whether \`src\` or \`note\` contains clues or references. **Do NOT automatically search other lines or occurrences of the same term to fill in context.** Distinguish verified facts from speculation; if evidence is lacking, do not assert an origin and ask the user for additional context.
+- **Context Scope:** Automatically inspect **only** the unit(s) corresponding to the user's text (\`src\`, \`tgt\`, \`pre\`, \`note\`, \`memo\`). Do **not** inspect adjacent lines, distant lines, or other segments unless the user explicitly provides them as context. If more context is needed, ask the user rather than guessing.
+
+---
+
+## 📝 5. RECOMMENDED OUTPUT FORMAT
+
+When proposing translations or corrections, present them with 1-based line numbers so the translator can easily identify and copy them:
+
+| Line (1-based) | Source | Suggested Target | Notes / Rationale |
 | :--- | :--- | :--- | :--- |
 | 12 | Example source sentence. | 例の原文です。 | カジュアルな口調に調整 |
 
 ---
 
-## 🤖 4. NOTE TO THE AI AGENT
+## 🤖 6. NOTE TO THE AI AGENT
 If the user asks you to "apply", "save", or "write" translations to the project, politely decline editing \`Target.shwvt\` directly. Instead, offer to save them into \`suggestions.md\` or present them clearly in the chat response.
 `;
 

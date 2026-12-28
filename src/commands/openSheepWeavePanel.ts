@@ -99,7 +99,7 @@ export function openSheepWeavePanel(context: vscode.ExtensionContext, preserveFo
                     type: 'CURSOR_MOVED',
                     data: {
                         newPos: currentIdx,
-                        textInOldPos: fromEditorText(oldLineText),
+                        textInOldPos: oldUnit ? oldUnit.tgt : '',
                         status: status
                     }
                 });

@@ -4,10 +4,11 @@ import * as fs from 'fs';
 import { ShWvData, toEditorText, fromEditorText } from '../services/core/ShWvData';
 import { ProjectManager } from '../services/core/ProjectManager';
 import { DirHelper } from '../services/core/DirHelper';
-import { initDirs, prepareWorking, syncRefDir, preprocessor, postprocessor, runTikalExtraction, runPackage, saveAndCloseShwvEditors, incrementalAddSource, advanceWorkflow, exportScopedPatch, mergePatchUnits, generateScopedProjects, ensureDir } from '../services/fileOps';
+import { initDirs, prepareWorking, syncRefDir, preprocessor, postprocessor, runTikalExtraction, runPackage, saveAndCloseShwvEditors, incrementalAddSource, advanceWorkflow, exportScopedPatch, mergePatchUnits, mergePatchData, extractPatchPayload, generateScopedProjects, ensureDir } from '../services/fileOps';
 import { globalDirector } from '../store';
-import { renderConfirmedDecorations } from '../features/decorators';
+import { renderConfirmedDecorations, renderTermDecorations } from '../features/decorators';
 import { BackupOps } from '../services/core/backupOps';
+import { GitManageOps } from '../services/gitManageOps';
 
 let isLlmBatchCancelled = false;
 
@@ -229,11 +230,13 @@ export class CoreHandler {
                     });
                     if (uri && uri[0]) {
                         const content = fs.readFileSync(uri[0].fsPath, 'utf-8');
-                        const patchUnits = JSON.parse(content);
-                        if (Array.isArray(patchUnits)) {
-                            const updated = await mergePatchUnits(rootPath, patchUnits);
+                        const parsed = JSON.parse(content);
+                        const extracted = extractPatchPayload(parsed);
+                        if (extracted) {
+                            const res = await mergePatchData(rootPath, parsed);
                             vscode.window.visibleTextEditors.forEach(editor => {
                                 renderConfirmedDecorations(editor);
+                                renderTermDecorations(editor);
                             });
                             panel.webview.postMessage({
                                 type: 'SHWV_DATA_LOADED',
@@ -241,12 +244,14 @@ export class CoreHandler {
                                     meta: globalShWvData.meta,
                                     units: globalShWvData.body.units,
                                     phrases: globalDirector.phrases,
-                                    projectInfo: globalShWvData.projectInfo
+                                    projectInfo: globalShWvData.projectInfo,
+                                    concordanceFiles: globalDirector.concordanceFiles,
+                                    terms: globalShWvData.body.terms || []
                                 }
                             });
-                            vscode.window.showInformationMessage(`パッチをマージしました (${updated.length} 件更新)`);
+                            vscode.window.showInformationMessage(`パッチをマージしました (セグメント: ${res.updatedUnits.length} 件更新, 用語: ${res.addedTerms} 件追加)`);
                         } else {
-                            vscode.window.showErrorMessage('無効なパッチファイル形式です。配列形式のJSONを指定してください。');
+                            vscode.window.showErrorMessage('無効なパッチファイル形式です。パッチJSONまたは project.json を指定してください。');
                         }
                     }
                 } catch (err: any) {
@@ -261,11 +266,13 @@ export class CoreHandler {
                 panel.webview.postMessage({ type: 'SET_LOADING', data: true });
                 try {
                     const content = message.data || message.payload;
-                    const patchUnits = typeof content === 'string' ? JSON.parse(content) : content;
-                    if (Array.isArray(patchUnits)) {
-                        const updated = await mergePatchUnits(rootPath, patchUnits);
+                    const parsed = typeof content === 'string' ? JSON.parse(content) : content;
+                    const extracted = extractPatchPayload(parsed);
+                    if (extracted) {
+                        const res = await mergePatchData(rootPath, parsed);
                         vscode.window.visibleTextEditors.forEach(editor => {
                             renderConfirmedDecorations(editor);
+                            renderTermDecorations(editor);
                         });
                         panel.webview.postMessage({
                             type: 'SHWV_DATA_LOADED',
@@ -273,10 +280,12 @@ export class CoreHandler {
                                 meta: globalShWvData.meta,
                                 units: globalShWvData.body.units,
                                 phrases: globalDirector.phrases,
-                                projectInfo: globalShWvData.projectInfo
+                                projectInfo: globalShWvData.projectInfo,
+                                concordanceFiles: globalDirector.concordanceFiles,
+                                terms: globalShWvData.body.terms || []
                             }
                         });
-                        vscode.window.showInformationMessage(`パッチをマージしました (${updated.length} 件更新)`);
+                        vscode.window.showInformationMessage(`パッチをマージしました (セグメント: ${res.updatedUnits.length} 件更新, 用語: ${res.addedTerms} 件追加)`);
                     } else {
                         vscode.window.showErrorMessage('無効なパッチデータ形式です。');
                     }
@@ -375,7 +384,8 @@ export class CoreHandler {
                             units: globalShWvData.body.units,
                             phrases: globalDirector.phrases,
                             projectInfo: globalShWvData.projectInfo,
-                            concordanceFiles: globalDirector.concordanceFiles
+                            concordanceFiles: globalDirector.concordanceFiles,
+                            terms: globalShWvData.body.terms || []
                         }
                     });
                     vscode.window.showInformationMessage(`データが正常に読み込まれました (${globalShWvData.body.units.length} 項目)`);
@@ -459,7 +469,8 @@ export class CoreHandler {
                             units: globalShWvData.body.units,
                             phrases: globalDirector.phrases,
                             projectInfo: globalShWvData.projectInfo,
-                            concordanceFiles: globalDirector.concordanceFiles
+                            concordanceFiles: globalDirector.concordanceFiles,
+                            terms: globalShWvData.body.terms || []
                         }
                     });
 
@@ -494,7 +505,8 @@ export class CoreHandler {
                                 units: updatedData.body.units, 
                                 phrases: globalDirector.phrases,
                                 projectInfo: updatedData.projectInfo,
-                                concordanceFiles: globalDirector.concordanceFiles
+                                concordanceFiles: globalDirector.concordanceFiles,
+                                terms: updatedData.body.terms || []
                             } 
                         });
                     }
@@ -526,7 +538,7 @@ export class CoreHandler {
                     globalDirector.initializeFromState();
                     globalDirector.loadRefData(rootPath); // Refresh TM/TB
                     globalShWvData.save(rootPath);
-                    panel.webview.postMessage({ type: 'SHWV_DATA_LOADED', data: { meta: globalShWvData.meta, units: globalShWvData.body.units, phrases: globalDirector.phrases, projectInfo: globalShWvData.projectInfo, concordanceFiles: globalDirector.concordanceFiles } });
+                    panel.webview.postMessage({ type: 'SHWV_DATA_LOADED', data: { meta: globalShWvData.meta, units: globalShWvData.body.units, phrases: globalDirector.phrases, projectInfo: globalShWvData.projectInfo, concordanceFiles: globalDirector.concordanceFiles, terms: globalShWvData.body.terms || [] } });
 
                     // Check if new/unregistered files exist in Working/02_SOURCE and inform the user
                     let extraHint = '';
@@ -772,7 +784,8 @@ export class CoreHandler {
                             units: globalShWvData.body.units,
                             phrases: globalDirector.phrases,
                             projectInfo: globalShWvData.projectInfo,
-                            concordanceFiles: globalDirector.concordanceFiles
+                            concordanceFiles: globalDirector.concordanceFiles,
+                            terms: globalShWvData.body.terms || []
                         }
                     });
                 }
@@ -944,6 +957,54 @@ export class CoreHandler {
                     }
                 } catch (err) {
                     console.error('Failed to toggle PE Ref:', err);
+                }
+                break;
+            case 'update-unit-memo':
+                try {
+                    const { idx, memo } = message.payload || {};
+                    if (typeof idx === 'number') {
+                        globalShWvData.updateUnitMemo(idx, memo);
+                        globalShWvData.save(rootPath);
+                    }
+                } catch (err) {
+                    console.error('Failed to update unit memo:', err);
+                }
+                break;
+            case 'apply-term-changes':
+                try {
+                    const patch = message.payload;
+                    if (patch) {
+                        const affectedUnits = globalShWvData.applyTermChanges(patch);
+                        globalShWvData.save(rootPath);
+
+                        if (affectedUnits.length > 0) {
+                            panel.webview.postMessage({
+                                type: 'UNITS_UPDATED',
+                                data: { units: affectedUnits, meta: globalShWvData.meta }
+                            });
+                        }
+
+                        panel.webview.postMessage({
+                            type: 'TERMS_UPDATED',
+                            data: { terms: globalShWvData.body.terms || [] }
+                        });
+
+                        for (const editor of vscode.window.visibleTextEditors) {
+                            if (editor.document.fileName.endsWith('.shwvs') || editor.document.fileName.endsWith('.shwvt')) {
+                                renderTermDecorations(editor);
+                            }
+                        }
+
+                        const addedCount = patch.added?.length || 0;
+                        const updatedCount = patch.updated?.length || 0;
+                        const deletedCount = patch.deleted?.length || 0;
+                        vscode.window.showInformationMessage(
+                            `用語を更新しました (追加: ${addedCount}, 変更: ${updatedCount}, 削除: ${deletedCount} / 影響セグメント: ${affectedUnits.length} 件)`
+                        );
+                    }
+                } catch (err) {
+                    console.error('Failed to apply term changes:', err);
+                    vscode.window.showErrorMessage(`用語の更新に失敗しました: ${err}`);
                 }
                 break;
             case 'goto-line':
@@ -1435,6 +1496,10 @@ export class CoreHandler {
                 }
                 break;
             }
+            case 'setup-agent-rules': {
+                await vscode.commands.executeCommand('sheepWeave.setupAgentRules');
+                break;
+            }
             case 'update-phrases':
                 const phrasesPayload = message.payload || [];
                 globalDirector.phrases = phrasesPayload;
@@ -1628,6 +1693,194 @@ export class CoreHandler {
                 }
                 break;
             }
+            case 'git-status': {
+                try {
+                    const status = await GitManageOps.getStatus(rootPath);
+                    panel.webview.postMessage({
+                        type: 'GIT_STATUS_LOADED',
+                        data: status
+                    });
+                } catch (err: any) {
+                    panel.webview.postMessage({
+                        type: 'GIT_OPERATION_ERROR',
+                        data: { error: err.message || String(err) }
+                    });
+                }
+                break;
+            }
+            case 'export-working-jsonl': {
+                panel.webview.postMessage({ type: 'SET_LOADING', data: true });
+                try {
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        globalShWvData.load(rootPath);
+                    }
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        throw new Error('プロジェクトデータ (units) が読み込まれていません。');
+                    }
+                    await CoreHandler.ensureSavedAndSynced(globalShWvData, rootPath);
+                    const result = GitManageOps.exportWorkingJsonl(rootPath, globalShWvData.body.units);
+                    panel.webview.postMessage({
+                        type: 'GIT_WORKING_EXPORTED',
+                        data: result
+                    });
+                    const openAction = 'フォルダを開く';
+                    vscode.window.showInformationMessage(
+                        `Working/99_MANAGE/working.jsonl を出力しました (${result.unitCount} 件)`,
+                        openAction
+                    ).then(sel => {
+                        if (sel === openAction) {
+                            vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(result.jsonlPath));
+                        }
+                    });
+                } catch (err: any) {
+                    const msg = err.message || String(err);
+                    vscode.window.showErrorMessage(`working.jsonl の出力に失敗しました: ${msg}`);
+                    panel.webview.postMessage({
+                        type: 'GIT_OPERATION_ERROR',
+                        data: { error: msg }
+                    });
+                } finally {
+                    panel.webview.postMessage({ type: 'SET_LOADING', data: false });
+                }
+                break;
+            }
+            case 'git-stage-diff': {
+                panel.webview.postMessage({ type: 'SET_LOADING', data: true });
+                try {
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        globalShWvData.load(rootPath);
+                    }
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        throw new Error('プロジェクトデータ (units) が読み込まれていません。');
+                    }
+                    await CoreHandler.ensureSavedAndSynced(globalShWvData, rootPath);
+                    const diffResult = await GitManageOps.exportAndStageDiff(rootPath, globalShWvData.body.units);
+                    panel.webview.postMessage({
+                        type: 'GIT_DIFF_READY',
+                        data: diffResult
+                    });
+                    if (diffResult.initializedNow) {
+                        vscode.window.showInformationMessage('Working/99_MANAGE に Git リポジトリを初期化し、working.jsonl をステージングしました。');
+                    }
+                } catch (err: any) {
+                    const msg = err.message || String(err);
+                    vscode.window.showErrorMessage(`Git 差分取得エラー: ${msg}`);
+                    panel.webview.postMessage({
+                        type: 'GIT_OPERATION_ERROR',
+                        data: { error: msg }
+                    });
+                } finally {
+                    panel.webview.postMessage({ type: 'SET_LOADING', data: false });
+                }
+                break;
+            }
+            case 'git-commit': {
+                panel.webview.postMessage({ type: 'SET_LOADING', data: true });
+                try {
+                    const commitMessage = message.payload?.message || '';
+                    const commitResult = await GitManageOps.commitStaged(rootPath, commitMessage);
+                    panel.webview.postMessage({
+                        type: 'GIT_COMMIT_SUCCESS',
+                        data: commitResult
+                    });
+                    vscode.window.showInformationMessage(`Git コミット完了 [${commitResult.hash}]: ${commitResult.message}`);
+                } catch (err: any) {
+                    const msg = err.message || String(err);
+                    vscode.window.showErrorMessage(`Git コミットエラー: ${msg}`);
+                    panel.webview.postMessage({
+                        type: 'GIT_OPERATION_ERROR',
+                        data: { error: msg }
+                    });
+                } finally {
+                    panel.webview.postMessage({ type: 'SET_LOADING', data: false });
+                }
+                break;
+            }
+            case 'apply-bulk-tm': {
+                panel.webview.postMessage({ type: 'SET_LOADING', data: true });
+                try {
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        globalShWvData.load(rootPath);
+                    }
+                    if (!globalShWvData.body || globalShWvData.body.units.length === 0) {
+                        throw new Error('プロジェクトデータ (units) が読み込まれていません。');
+                    }
+
+                    const payload = message.payload || {};
+                    const minRatio = typeof payload.minRatio === 'number' ? payload.minRatio : 80;
+                    const protectExisting = payload.protectExisting !== false;
+                    const autoConfirm100 = payload.autoConfirm100 === true;
+
+                    // 1. Target.shwvt / Source.shwvs を保存して閉じる（行数ガードとの競合回避）
+                    await saveAndCloseShwvEditors(rootPath);
+                    const shwvtPath = DirHelper.getShwvtPath(rootPath);
+                    if (fs.existsSync(shwvtPath)) {
+                        globalShWvData.update(shwvtPath);
+                    }
+                    globalShWvData.save(rootPath);
+
+                    // 2. 直前の状態を自動バックアップ
+                    try {
+                        await BackupOps.createBackup(rootPath, globalShWvData, 'pre-bulk-tm');
+                        panel.webview.postMessage({
+                            type: 'BACKUP_LIST_UPDATED',
+                            data: { backups: BackupOps.listBackups(rootPath) }
+                        });
+                    } catch (bErr) {
+                        console.warn('Pre-bulk-tm backup failed:', bErr);
+                    }
+
+                    // 3. project.json の units に TM を一括適用（pre 設定 & オプションで 100% 自動確定）
+                    const result = globalShWvData.applyBulkTm({
+                        minRatio,
+                        protectExisting,
+                        autoConfirm100,
+                    });
+                    globalShWvData.save(rootPath);
+
+                    // 4. Target.shwvt / Source.shwvs を再生成して開き直す
+                    await globalShWvData.writeShwv(rootPath);
+                    globalDirector.initializeFromState();
+
+                    if (fs.existsSync(shwvtPath)) {
+                        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(shwvtPath));
+                        const editor = await vscode.window.showTextDocument(doc, {
+                            viewColumn: vscode.ViewColumn.One,
+                            preserveFocus: true,
+                        });
+                        renderConfirmedDecorations(editor);
+                        renderTermDecorations(editor);
+                    }
+
+                    panel.webview.postMessage({
+                        type: 'SHWV_DATA_LOADED',
+                        data: {
+                            meta: globalShWvData.meta,
+                            units: globalShWvData.body.units,
+                            phrases: globalDirector.phrases,
+                            projectInfo: globalShWvData.projectInfo,
+                            concordanceFiles: globalDirector.concordanceFiles,
+                            terms: globalShWvData.body.terms || [],
+                        }
+                    });
+                    panel.webview.postMessage({
+                        type: 'BULK_TM_APPLIED',
+                        data: result
+                    });
+
+                    vscode.window.showInformationMessage(
+                        `TM一括適用が完了しました: 下訳(pre)適用 ${result.appliedPreCount} 件` +
+                        (autoConfirm100 ? `（うち 100% 自動確定 ${result.autoConfirmedCount} 件）` : '') +
+                        ` / 保護スキップ ${result.skippedProtectedCount} 件`
+                    );
+                } catch (err: any) {
+                    const msg = err.message || String(err);
+                    vscode.window.showErrorMessage(`TM一括適用エラー: ${msg}`);
+                } finally {
+                    panel.webview.postMessage({ type: 'SET_LOADING', data: false });
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -1762,7 +2015,9 @@ export class CoreHandler {
         }
 
         // 2. 実ファイルの内容をメモリ(globalShWvData)にロード
-        globalShWvData.update(shwvtPath);
+        if (fs.existsSync(shwvtPath)) {
+            globalShWvData.update(shwvtPath);
+        }
 
         // 3. JSONファイル(data.json)に保存
         globalShWvData.save(rootPath);

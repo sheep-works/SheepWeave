@@ -7,6 +7,8 @@ import * as path from 'path';
 import * as fs from 'fs';
 // --- Local adapter for analysis (avoids pulling in SheepComb's full dependency graph) ---
 import { ShuttleAnalyzer } from './ShuttleAdapter';
+import { applyTermPatchToList, type TermPatch } from '../../utils/termPatch';
+import { parseTbJsonlContent, parseTmJsonlContent } from '../../utils/refJsonl';
 
 // Helper to read text files with encoding detection (UTF-8 / UTF-16LE)
 function readTextFile(p: string): string {
@@ -75,6 +77,20 @@ export function fromEditorText(text: string | undefined): string {
         .replace(/\{@n\}/g, '\n')
         .replace(/\{@r\}/g, '\r')
         .replace(/\{@\/\}/g, '\n');
+}
+
+export interface BulkTmApplyOptions {
+    minRatio: number;
+    protectExisting: boolean;
+    autoConfirm100: boolean;
+}
+
+export interface BulkTmApplyResult {
+    appliedPreCount: number;
+    autoConfirmedCount: number;
+    skippedProtectedCount: number;
+    noMatchCount: number;
+    totalScopedCount: number;
 }
 
 // ============================================================================
@@ -257,13 +273,34 @@ export class ShWvData {
         writeFileSync(shwvtPathFull, tgt.join('\n'));
     }
 
+    /**
+     * Syncs editor line text into unit.tgt respecting workflow status:
+     * - Confirmed (status >= currentWorkflowIndex): always updates unit.tgt.
+     * - Unconfirmed (status < currentWorkflowIndex): if text is unchanged from fallback (unit.pre || unit.src),
+     *   keeps unit.tgt = '' (untranslated); otherwise stores as draft in unit.tgt.
+     */
+    public syncEditorTextToUnit(unit: ShWvUnit, rawOrUnescapedText: string): void {
+        const newText = fromEditorText(rawOrUnescapedText);
+        const currentWorkflowIndex = this.meta.workflow?.index ?? 1;
+        if ((unit.status || 0) >= currentWorkflowIndex) {
+            unit.tgt = newText;
+            return;
+        }
+        const initialFallback = unit.pre ? unit.pre : unit.src;
+        if (newText === initialFallback) {
+            unit.tgt = '';
+        } else {
+            unit.tgt = newText;
+        }
+    }
+
     public update(filepath: string): void {
         const content = readFileSync(filepath, 'utf-8');
         const lines = content.split(/\r?\n/);
 
         const scopedUnits = this.getScopedUnits();
         for (let i = 0; i < scopedUnits.length && i < lines.length; i++) {
-            scopedUnits[i].tgt = fromEditorText(lines[i]);
+            this.syncEditorTextToUnit(scopedUnits[i], lines[i]);
         }
     }
 
@@ -618,22 +655,45 @@ export class ShWvData {
         const { SheepShuttle } = require('../../../modules/SheepComb/packages/core/src/shuttle/sheepShuttle');
 
         if (tmFileList.length > 0) {
-            const tmFilesFull = tmFileList.map(f => path.join(tmDir, f));
-            const shuttleTm = new SheepShuttle();
-            const tmFiles = tmFilesFull.map(p => {
-                const ext = p.split('.').pop()?.toLowerCase() || '';
-                const isBinary = ['xlsx', 'docx'].includes(ext);
-                return { name: path.basename(p), content: isBinary ? fs.readFileSync(p) : readTextFile(p) };
-            });
-            await shuttleTm.parse(tmFiles);
-            shuttleTm.process();
-            shuttleTm.convert();
-            const parsedTm = shuttleTm.data;
+            const jsonlTmFiles = tmFileList.filter(f => f.toLowerCase().endsWith('.jsonl'));
+            for (const f of jsonlTmFiles) {
+                try {
+                    const p = path.join(tmDir, f);
+                    const entries = parseTmJsonlContent(readTextFile(p), f);
+                    for (const entry of entries) {
+                        memories.push({
+                            idx: -1,
+                            src: entry.src,
+                            tgt: entry.tgt,
+                            ...(entry.note ? { note: entry.note } : {}),
+                            freeze: true,
+                            file: entry.file || f,
+                        });
+                    }
+                } catch (e) {
+                    console.error("Failed to parse JSONL TM file:", f, e);
+                }
+            }
 
-            memories = parsedTm.body.units.map((u: any, i: number) => {
-                const info = parsedTm.meta.files.find((f: any) => u.idx >= f.start && u.idx <= f.end);
-                return { idx: -1, src: u.src, tgt: u.tgt, freeze: true, file: info?.name };
-            });
+            const otherTmFiles = tmFileList.filter(f => !f.toLowerCase().endsWith('.jsonl'));
+            if (otherTmFiles.length > 0) {
+                const tmFilesFull = otherTmFiles.map(f => path.join(tmDir, f));
+                const shuttleTm = new SheepShuttle();
+                const tmFiles = tmFilesFull.map(p => {
+                    const ext = p.split('.').pop()?.toLowerCase() || '';
+                    const isBinary = ['xlsx', 'docx'].includes(ext);
+                    return { name: path.basename(p), content: isBinary ? fs.readFileSync(p) : readTextFile(p) };
+                });
+                await shuttleTm.parse(tmFiles);
+                shuttleTm.process();
+                shuttleTm.convert();
+                const parsedTm = shuttleTm.data;
+
+                memories.push(...parsedTm.body.units.map((u: any) => {
+                    const info = parsedTm.meta.files.find((f: any) => u.idx >= f.start && u.idx <= f.end);
+                    return { idx: -1, src: u.src, tgt: u.tgt, freeze: true, file: info?.name };
+                }));
+            }
         }
 
         // Load TB files
@@ -654,22 +714,17 @@ export class ShWvData {
             for (const f of jsonlFiles) {
                 try {
                     const p = path.join(tbDir, f);
-                    const lines = fs.readFileSync(p, 'utf-8').split('\n');
-                    for (const line of lines) {
-                        if (!line.trim()) continue;
-                        try {
-                            const item = JSON.parse(line);
-                            const src = item.src || item.input;
-                            const tgt = item.tgt || item.phrase;
-                            if (src && tgt) {
-                                termbase.push({
-                                    idx: -1,
-                                    src: src,
-                                    tgts: Array.isArray(tgt) ? tgt : [tgt],
-                                    file: f
-                                });
-                            }
-                        } catch (e) {}
+                    const entries = parseTbJsonlContent(readTextFile(p), f);
+                    for (const entry of entries) {
+                        termbase.push({
+                            idx: -1,
+                            src: entry.src,
+                            tgts: entry.tgts,
+                            tgt: entry.tgts[0] || '',
+                            ...(entry.forbiddens ? { forbiddens: entry.forbiddens } : {}),
+                            ...(entry.note ? { note: entry.note } : {}),
+                            file: entry.file || f,
+                        });
                     }
                 } catch (e) {
                     console.error("Failed to parse JSONL TB file:", f, e);
@@ -702,22 +757,16 @@ export class ShWvData {
         const defaultLogPath = path.join(root, 'Working', '01_REF', 'auto_replace_log.jsonl');
         if (fs.existsSync(defaultLogPath)) {
             try {
-                const lines = fs.readFileSync(defaultLogPath, 'utf-8').split('\n');
-                for (const line of lines) {
-                    if (!line.trim()) continue;
-                    try {
-                        const item = JSON.parse(line);
-                        const src = item.src || item.input;
-                        const tgt = item.tgt || item.phrase;
-                        if (src && tgt) {
-                            termbase.push({
-                                idx: -1,
-                                src: src,
-                                tgts: Array.isArray(tgt) ? tgt : [tgt],
-                                file: 'auto_replace_log.jsonl'
-                            });
-                        }
-                    } catch (e) {}
+                const entries = parseTbJsonlContent(readTextFile(defaultLogPath), 'auto_replace_log.jsonl');
+                for (const entry of entries) {
+                    termbase.push({
+                        idx: -1,
+                        src: entry.src,
+                        tgts: entry.tgts,
+                        tgt: entry.tgts[0] || '',
+                        ...(entry.forbiddens ? { forbiddens: entry.forbiddens } : {}),
+                        file: 'auto_replace_log.jsonl',
+                    });
                 }
             } catch (e) {}
         }
@@ -801,8 +850,185 @@ export class ShWvData {
         return updatedUnits;
     }
 
+    /**
+     * Applies a TermPatch (added / updated / deleted) to body.terms and incrementally updates unit.ref.tb
+     * without running full analysis. Returns the list of affected units.
+     */
+    public applyTermChanges(patch: TermPatch): ShWvUnit[] {
+        this.body.terms = applyTermPatchToList(this.body.terms || [], patch);
+
+        const updatedUnitMap = new Map<number, ShWvUnit>();
+
+        const removePairs = [
+            ...(patch.deleted || []),
+            ...(patch.updated || []).map(u => ({ src: u.oldSrc, tgt: u.oldTgt }))
+        ];
+
+        const addPairs = [
+            ...(patch.added || []),
+            ...(patch.updated || []).map(u => ({ src: u.newSrc, tgt: u.newTgt }))
+        ];
+
+        if (removePairs.length > 0) {
+            for (const unit of this.body.units) {
+                if (!unit.ref?.tb || unit.ref.tb.length === 0) continue;
+                let changed = false;
+                const nextTb: typeof unit.ref.tb = [];
+
+                for (const tb of unit.ref.tb) {
+                    const matchingRemovals = removePairs.filter(p => p.src === tb.src);
+                    if (matchingRemovals.length === 0) {
+                        nextTb.push(tb);
+                        continue;
+                    }
+                    const removeTgts = new Set(matchingRemovals.map(p => p.tgt));
+                    const filteredTgts = tb.tgts.filter(t => !removeTgts.has(t));
+                    if (filteredTgts.length !== tb.tgts.length) {
+                        changed = true;
+                    }
+                    if (filteredTgts.length > 0) {
+                        nextTb.push({ ...tb, tgts: filteredTgts });
+                    } else if (tb.tgts.length > 0) {
+                        changed = true;
+                    }
+                }
+
+                if (changed) {
+                    unit.ref.tb = nextTb;
+                    updatedUnitMap.set(unit.idx, unit);
+                }
+            }
+        }
+
+        if (addPairs.length > 0) {
+            for (const { src, tgt } of addPairs) {
+                if (!src || !tgt) continue;
+                for (const unit of this.body.units) {
+                    if (unit.src.includes(src)) {
+                        const existing = unit.ref.tb.find(tb => tb.src === src);
+                        if (existing) {
+                            if (!existing.tgts.includes(tgt)) {
+                                existing.tgts.push(tgt);
+                                updatedUnitMap.set(unit.idx, unit);
+                            }
+                        } else {
+                            unit.ref.tb.push({ src, tgts: [tgt] });
+                            updatedUnitMap.set(unit.idx, unit);
+                        }
+                    }
+                }
+            }
+        }
+
+        return Array.from(updatedUnitMap.values());
+    }
+
     public async saveXlf(filepath: string, originalXlfPath: string, slicedUnits: ShWvUnit[]): Promise<void> {
         const newXlf = await shwv2xlfLike(originalXlfPath, readFileSync(originalXlfPath, 'utf-8'), slicedUnits);
         writeFileSync(filepath, newXlf);
+    }
+
+    /**
+     * Bulk-applies top matching TM candidates (excluding LLM entries) into unit.pre,
+     * optionally protecting existing translations/confirmed lines and auto-confirming 100% matches.
+     */
+    public applyBulkTm(options: BulkTmApplyOptions): BulkTmApplyResult {
+        const minRatio = typeof options.minRatio === 'number' ? Math.max(0, Math.min(100, options.minRatio)) : 80;
+        const protectExisting = options.protectExisting !== false;
+        const autoConfirm100 = options.autoConfirm100 === true;
+        const currentWorkflowIndex = this.meta.workflow?.index ?? 1;
+
+        const scopedUnits = this.getScopedUnits();
+        const unitByIdx = new Map<number, ShWvUnit>();
+        for (const u of this.body.units) {
+            unitByIdx.set(u.idx, u);
+        }
+
+        let appliedPreCount = 0;
+        let autoConfirmedCount = 0;
+        let skippedProtectedCount = 0;
+        let noMatchCount = 0;
+
+        for (const unit of scopedUnits) {
+            const isConfirmed = (unit.status || 0) >= currentWorkflowIndex;
+            const hasEditedDraft = Boolean(
+                unit.tgt &&
+                unit.tgt.trim() !== '' &&
+                unit.tgt !== unit.src &&
+                (!unit.pre || unit.tgt !== unit.pre)
+            );
+
+            if (protectExisting && (isConfirmed || hasEditedDraft)) {
+                skippedProtectedCount++;
+                continue;
+            }
+
+            const tms = unit.ref?.tms || [];
+            let bestTm: (typeof tms)[number] | undefined = undefined;
+            let bestRatio = -1;
+
+            for (const tm of tms) {
+                if (!tm) continue;
+                if (tm.file === 'LLM') continue;
+                if (!tm.tgt || tm.tgt.trim() === '') continue;
+
+                if (typeof tm.idx === 'number' && tm.idx > 0) {
+                    const refUnit = unitByIdx.get(tm.idx);
+                    if (refUnit) {
+                        const refConfirmed = (refUnit.status || 0) >= currentWorkflowIndex;
+                        const refText = refUnit.tgt || refUnit.pre || '';
+                        if (!refText.trim() || (!refConfirmed && refText === refUnit.src)) {
+                            continue;
+                        }
+                    } else if (tm.tgt === tm.src) {
+                        continue;
+                    }
+                }
+
+                const ratio = typeof tm.ratio === 'number' ? tm.ratio : 0;
+                if (ratio >= minRatio && ratio > bestRatio) {
+                    bestRatio = ratio;
+                    bestTm = tm;
+                }
+            }
+
+            if (!bestTm) {
+                noMatchCount++;
+                continue;
+            }
+
+            let resolvedTgt = bestTm.tgt;
+            if (typeof bestTm.idx === 'number' && bestTm.idx > 0) {
+                const refUnit = unitByIdx.get(bestTm.idx);
+                if (refUnit && (refUnit.tgt || refUnit.pre)) {
+                    resolvedTgt = refUnit.tgt || refUnit.pre;
+                }
+            }
+
+            unit.pre = resolvedTgt;
+            appliedPreCount++;
+
+            if (autoConfirm100 && bestRatio >= 100) {
+                unit.tgt = resolvedTgt;
+                if ((unit.status || 0) < currentWorkflowIndex) {
+                    unit.status = currentWorkflowIndex;
+                }
+                this.propagateSingleUnit(unit.idx);
+                autoConfirmedCount++;
+            } else {
+                unit.tgt = '';
+                if ((unit.status || 0) >= currentWorkflowIndex) {
+                    unit.status = Math.max(0, currentWorkflowIndex - 1);
+                }
+            }
+        }
+
+        return {
+            appliedPreCount,
+            autoConfirmedCount,
+            skippedProtectedCount,
+            noMatchCount,
+            totalScopedCount: scopedUnits.length,
+        };
     }
 }

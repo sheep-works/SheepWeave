@@ -121,6 +121,12 @@ export async function confirmAddTermSide(): Promise<void> {
             meta: globalShWvData.meta 
         } 
     });
+    notifyWebview({
+        type: 'TERMS_UPDATED',
+        data: {
+            terms: globalShWvData.body.terms || []
+        }
+    });
 
     vscode.window.showInformationMessage(`SheepWeave: 用語を登録しました ("${srcText}" → "${tgtText}")。${updatedUnits.length} 箇所を更新しました。`);
 

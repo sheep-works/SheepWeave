@@ -85,6 +85,7 @@ src/
 ├── services/                  # ビジネスロジック・物理ファイル操作
 │   ├── agentRules.ts          # AIツール (Cursor/Windsurf/Cline/Claude/Copilot) 向け設定自動生成
 │   ├── fileOps.ts             # フォルダ初期化・アーカイブ・プリ/ポストプロセス・パッチ操作
+│   ├── gitManageOps.ts        # working.jsonl 出力および Working/99_MANAGE/.git 閉域スナップショット管理
 │   ├── projectPrep.ts         # プロジェクト初期化
 │   ├── reviewHtmlExporter.ts  # レビュー用HTML出力
 │   ├── storage.ts             # ストレージ操作
@@ -105,6 +106,10 @@ src/
 ├── types/                     # 型定義
 │   ├── datatype.ts            # modules/SheepComb から型を再エクスポート
 │   └── xlfSchema_ts
+│
+├── utils/                     # 純粋関数ユーティリティ
+│   ├── refJsonl.ts            # TM / TB / Working JSONL の共通シリアライズ・正規化パーサー
+│   └── termPatch.ts           # 用語編集のステージング・差分パッチ抽出ロジック
 │
 └── webview/
     └── panel.ts               # Webview パネルの生成とHTML構築
@@ -192,9 +197,12 @@ webview/src/
 └── components/
     ├── common/DualCodeMirror.vue   # 2ペイン式エディタ（行数ガード付き）
     ├── subeditor/                  # 個別セグメント編集用コンポーネント
+    ├── BatchProcessView.vue        # TM一括適用など一括処理画面
     ├── ConcordanceView.vue         # 検索結果一覧
     ├── FilterView.vue              # フィルタリング表示
-    └── SegmentRow.vue              # セグメント行表示
+    ├── GitSnapshotView.vue         # working.jsonl 出力・Git diff 確認・コミット管理画面
+    ├── SegmentRow.vue              # セグメント行表示
+    └── TermEditorView.vue          # 進行中用語のカード形式エディタ
 ```
 
 ---
